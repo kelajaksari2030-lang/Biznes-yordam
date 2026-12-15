@@ -700,7 +700,7 @@ const AD_LAB_SCHEMA = {
           strategy3Focus: { type: Type.STRING },
           evaluationTip: { type: Type.STRING },
         },
-        required: ['metric', 'description', 'strategy1Focus', 'strategy2Focus', 'strategy3Focus', 'evaluationTip'],
+        required: ['metric', 'description', 'strategy1Focus', 'evaluationTip'],
       },
     },
     recommendedStartingVariant: {
@@ -727,12 +727,14 @@ export async function generateAdLabWithGemini(
     "Siz O'zbekiston bozorida ishlovchi performance-marketing strategiyasini tuzuvchi tahlilchisiz.",
     "Barcha matnlarni faqat toza O'zbekcha (Lotin yozuvida) qaytaring.",
     "QAT'IY QOIDA: Hech qachon kafolatlangan ROI, aniq konversiya foizi yoki soxta mijoz sharhi raqamlarini fakt sifatida uydirmang.",
-    "3 ta strategiya turlari aynan 'direct_offer', 'problem_solution', 'social_proof' bo'lsin.",
-    "metricsComparison jadvalida 4 ta ko'rsatkich bo'lsin: CTR, Murojaatlar (Leads), Konversiya, Xarajat va ROI.",
+    "Faqat BITTA (1 ta) eng kuchli strategiya tuzing. strategies ro'yxatida aynan 1 ta element bo'lsin.",
+    "strategyType: agar maxsus taklif yoki uslub berilgan bo'lsa 'direct_offer', aks holda 'problem_solution' bo'lsin.",
+    "Javobni qisqa va aniq yozing. metricsComparison jadvalida 2 ta ko'rsatkich bo'lsin: CTR va Murojaatlar (Leads). Faqat strategy1Focus to'ldirilsin, strategy2Focus va strategy3Focus bo'sh qoldirilsin.",
+    "recommendedStartingVariant.strategyTitle maydoniga o'sha yagona strategiyaning title qiymatini yozing.",
   ].join(' ');
 
   const prompt = [
-    "Quyidagi parametrlar bo'yicha 3 ta A/B reklama strategiyasini solishtirib bering:",
+    "Quyidagi parametrlar bo'yicha 1 ta eng samarali reklama strategiyasini yozib bering:",
     `- Mahsulot / Xizmat: ${input.productOrService}`,
     `- Maqsadli auditoriya: ${input.targetAudience}`,
     `- Platforma: ${input.platform}`,
@@ -753,11 +755,11 @@ export async function generateAdLabWithGemini(
     options,
     validate: (parsed) => {
       if (!parsed || typeof parsed !== 'object') throw new Error('Object expected');
-      if (!Array.isArray(parsed.strategies) || parsed.strategies.length < 3) {
-        throw new Error('3 strategies required');
+      if (!Array.isArray(parsed.strategies) || parsed.strategies.length < 1) {
+        throw new Error('1 strategy required');
       }
       const allowedTypes = ['direct_offer', 'problem_solution', 'social_proof'] as const;
-      const strategies: AdLabStrategy[] = parsed.strategies.slice(0, 3).map((s: any, idx: number) => {
+      const strategies: AdLabStrategy[] = parsed.strategies.slice(0, 1).map((s: any, idx: number) => {
         const sType = allowedTypes.includes(s?.strategyType) ? s.strategyType : allowedTypes[idx];
         return {
           id: `strat_${sType}_${idx + 1}`,
@@ -774,15 +776,15 @@ export async function generateAdLabWithGemini(
         };
       });
 
-      if (!Array.isArray(parsed.metricsComparison) || parsed.metricsComparison.length < 3) {
+      if (!Array.isArray(parsed.metricsComparison) || parsed.metricsComparison.length < 1) {
         throw new Error('metricsComparison required');
       }
-      const metricsComparison: AdLabMetricComparison[] = parsed.metricsComparison.slice(0, 6).map((m: any) => ({
+      const metricsComparison: AdLabMetricComparison[] = parsed.metricsComparison.slice(0, 4).map((m: any) => ({
         metric: assertNonEmptyString(m?.metric, 'metric'),
         description: assertNonEmptyString(m?.description, 'metric.description'),
         strategy1Focus: assertNonEmptyString(m?.strategy1Focus, 'strategy1Focus'),
-        strategy2Focus: assertNonEmptyString(m?.strategy2Focus, 'strategy2Focus'),
-        strategy3Focus: assertNonEmptyString(m?.strategy3Focus, 'strategy3Focus'),
+        strategy2Focus: cleanString(m?.strategy2Focus, 400),
+        strategy3Focus: cleanString(m?.strategy3Focus, 400),
         evaluationTip: assertNonEmptyString(m?.evaluationTip, 'evaluationTip'),
       }));
 

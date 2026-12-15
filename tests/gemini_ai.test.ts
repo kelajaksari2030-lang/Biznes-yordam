@@ -138,7 +138,7 @@ function createMockGeminiClient(): GeminiClientLike {
         });
       }
 
-      if (prompt.includes("3 ta A/B reklama strategiyasini")) {
+      if (prompt.includes("1 ta eng samarali reklama strategiyasini")) {
         return JSON.stringify({
           strategies: [
             {
@@ -477,8 +477,8 @@ async function runTests() {
       });
       const j2: any = await r2.json();
       assert(
-        r2.status === 200 && j2.success && j2.source === 'gemini' && j2.data?.strategies?.length === 3 && j2.adCount === 2,
-        'POST /api/ai/ad-lab returns 3 strategies & increments quota to 2'
+        r2.status === 200 && j2.success && j2.source === 'gemini' && j2.data?.strategies?.length === 1 && j2.adCount === 2,
+        'POST /api/ai/ad-lab returns 1 strategy & increments quota to 2'
       );
 
       // 3c. Customer Replies

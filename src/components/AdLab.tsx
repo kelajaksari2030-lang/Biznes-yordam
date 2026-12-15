@@ -231,15 +231,20 @@ export const AdLab: React.FC = () => {
       `Sababi: ${result.recommendedStartingVariant.reason}`,
       `\n${result.recommendedStartingVariant.disclaimer}`,
       `\n========================================`,
-      `3 TA TAQQOSLANUVCHI REKLAMA STRATEGIYASI:`,
+      `${result.strategies.length} TA REKLAMA STRATEGIYASI:`,
       ...result.strategies.map((s, idx) => (
         `\n[VARIANT #${idx + 1}: ${s.title}]\nSarlavha: ${s.hookHeadline}\nMatn:\n${s.bodyText}\nCTA: ${s.callToAction}\nAuditoriya: ${s.recommendedAudience}\nKuchli tomoni: ${s.strength}\nZaifligi: ${s.potentialWeakness}\nSinash tavsiyasi: ${s.testingAdvice}\n`
       )),
       `\n========================================`,
       `📊 METRIKALARNI SOLISHTIRISH VA BAHOLASH:`,
-      ...result.metricsComparison.map(m => (
-        `• ${m.metric} (${m.description}):\n  - 1-Variant: ${m.strategy1Focus}\n  - 2-Variant: ${m.strategy2Focus}\n  - 3-Variant: ${m.strategy3Focus}\n  Maslahat: ${m.evaluationTip}`
-      )),
+      ...result.metricsComparison.map((m) => {
+        const focuses = [m.strategy1Focus, m.strategy2Focus, m.strategy3Focus];
+        const focusLines = focuses
+          .slice(0, Math.max(1, result.strategies.length))
+          .map((f, i) => (f ? `  - ${i + 1}-Variant: ${f}` : null))
+          .filter(Boolean);
+        return `• ${m.metric} (${m.description}):\n${focusLines.join('\n')}\n  Maslahat: ${m.evaluationTip}`;
+      }),
       `\n========================================`,
       `💰 BUDJET VA A/B SINOV TAVSIYASI:`,
       result.budgetTestingRecommendation,
@@ -269,7 +274,7 @@ export const AdLab: React.FC = () => {
               Reklama laboratoriyasi
             </h1>
             <p className="text-sm text-[#52796F] leading-relaxed">
-              Bitta reklama chiqarib tavakkal qilmang! 3 ta bir-biridan farq qiluvchi strategiyani solishtiring, kuchli va zaif tomonlarini o'rganing hamda natijalarni taqqoslash jadvali bilan eng kam budjetda aniq sinov o'tkazing.
+              Bitta reklama chiqarib tavakkal qilmang! 1 ta kuchli strategiya yarating, uning kuchli va zaif tomonlarini o'rganing hamda sinov bo'yicha amaliy tavsiya oling.
             </p>
           </div>
 
@@ -485,7 +490,7 @@ export const AdLab: React.FC = () => {
         <div className="pt-2 flex flex-col sm:flex-row items-center justify-between gap-4">
           <p className="text-xs text-[#52796F] flex items-center gap-1.5">
             <Info className="w-4 h-4 text-[#F5B85C] shrink-0" />
-            <span>Gemini AI yordamida 3 xil strategiya va taqqoslash jadvali yaratiladi.</span>
+            <span>Gemini AI yordamida 1 ta kuchli reklama strategiyasi yaratiladi.</span>
           </p>
 
           <button
@@ -501,7 +506,7 @@ export const AdLab: React.FC = () => {
             ) : (
               <>
                 <FlaskConical className="w-4 h-4 text-[#112521]" />
-                <span>3 ta strategiyani yaratish va solishtirish</span>
+                <span>Strategiya yaratish</span>
               </>
             )}
           </button>
@@ -584,14 +589,15 @@ export const AdLab: React.FC = () => {
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <h3 className="text-lg font-bold text-[#112521]">
-                  3 ta taqqoslanuvchi reklama strategiyasi
+                  {result.strategies.length} ta reklama strategiyasi
                 </h3>
                 <p className="text-xs text-[#52796F]">
-                  Har bir variant boshqacha psixologik impulsga tayanadi:
+                  Kuchli va zaif tomonlari bilan:
                 </p>
               </div>
 
               {/* Tab Selector Buttons */}
+              {result.strategies.length > 1 && (
               <div className="flex items-center gap-1.5 bg-[#F6F8F7] p-1 rounded-xl border border-[#E0ECE8] self-start sm:self-auto overflow-x-auto max-w-full">
                 {result.strategies.map((strat, idx) => (
                   <button
@@ -607,6 +613,7 @@ export const AdLab: React.FC = () => {
                   </button>
                 ))}
               </div>
+              )}
             </div>
 
             {/* Active Strategy Detail Card */}
@@ -739,9 +746,11 @@ export const AdLab: React.FC = () => {
                 <thead>
                   <tr className="border-b border-[#E0ECE8] bg-[#F6F8F7]">
                     <th className="p-3.5 font-bold text-[#112521] min-w-[140px]">Ko'rsatkich</th>
-                    <th className="p-3.5 font-bold text-[#112521] min-w-[150px]">1-Taklif varianti</th>
-                    <th className="p-3.5 font-bold text-[#112521] min-w-[150px]">2-Muammo-yechim</th>
-                    <th className="p-3.5 font-bold text-[#112521] min-w-[150px]">3-Ijtimoiy isbot</th>
+                    {result.strategies.map((s, idx) => (
+                      <th key={s.id} className="p-3.5 font-bold text-[#112521] min-w-[150px]">
+                        {result.strategies.length > 1 ? `${idx + 1}-Variant` : 'Asosiy strategiya'}
+                      </th>
+                    ))}
                     <th className="p-3.5 font-bold text-[#173B35] min-w-[180px]">Baholash tavsiyasi</th>
                   </tr>
                 </thead>
@@ -752,9 +761,11 @@ export const AdLab: React.FC = () => {
                         <span className="font-bold text-[#112521] block">{row.metric}</span>
                         <span className="text-[10px] text-[#52796F] block mt-0.5">{row.description}</span>
                       </td>
-                      <td className="p-3.5 align-top text-[#52796F]">{row.strategy1Focus}</td>
-                      <td className="p-3.5 align-top text-[#52796F]">{row.strategy2Focus}</td>
-                      <td className="p-3.5 align-top text-[#52796F]">{row.strategy3Focus}</td>
+                      {[row.strategy1Focus, row.strategy2Focus, row.strategy3Focus]
+                        .slice(0, Math.max(1, result.strategies.length))
+                        .map((focus, i) => (
+                          <td key={i} className="p-3.5 align-top text-[#52796F]">{focus || '—'}</td>
+                        ))}
                       <td className="p-3.5 align-top bg-[#F6F8F7]/40 text-[#112521] font-medium border-l border-[#E0ECE8]">
                         {row.evaluationTip}
                       </td>

@@ -222,7 +222,7 @@ export async function requestAiFromBackend<TPayload extends Record<string, any>,
   }, 3500);
 
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 70000);
+  const timeoutId = setTimeout(() => controller.abort(), 90000);
 
   let response: Response;
   try {

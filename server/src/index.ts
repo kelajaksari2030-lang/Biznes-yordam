@@ -42,6 +42,7 @@ import {
   formatCardNumber,
 } from './manualPaymentService.js';
 import { isTelegramReportConfigured, startTelegramScheduler } from './telegramScheduler.js';
+import { startTelegramBotPolling } from './telegramBotCommands.js';
 import {
   GEMINI_MODEL,
   resolveGeminiModels,
@@ -621,5 +622,6 @@ if (isDirectEntryInvocation()) {
       `[BiznesYordam Backend] Gemini Model: ${GEMINI_MODEL} (${isGeminiConfigured() ? 'API key present' : 'GEMINI_API_KEY missing'})`
     );
     startTelegramScheduler();
+    startTelegramBotPolling();
   });
 }
