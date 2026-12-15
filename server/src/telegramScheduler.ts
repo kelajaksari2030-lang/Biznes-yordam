@@ -136,12 +136,14 @@ export async function runTelegramTick(opts?: {
     }
 
     const chatRef = db.collection('telegramChats').doc(chatId);
+    let reportSentForChat = false;
 
     if (needReport) {
       const text = buildDailyReportText({ dateKey: reportDateKey, companyName, orders, products });
       const ok = await sendTelegramText(token, chatId, text, fetchImpl);
       if (ok) {
         result.reportsSent += 1;
+        reportSentForChat = true;
         try {
           await chatRef.set({ lastReportDate: reportDateKey }, { merge: true });
         } catch (err: any) {
@@ -174,8 +176,8 @@ export async function runTelegramTick(opts?: {
       }
     }
 
-    if (needReport && result.reportsSent > 0) {
-      // Hisobot bilan birga bugungi ombor holati ham yetib bordi.
+    if (reportSentForChat) {
+      // Hisobot bilan birga bugungi ombor holati ham shu chatga yetib bordi.
       try {
         await chatRef.set({ lastLowStockDate: dateKey }, { merge: true });
       } catch {
