@@ -29,6 +29,7 @@ import { AccountStatusModal } from './components/AccountStatusModal';
 import { PricingModal } from './components/PricingModal';
 import { BusinessProfileModal } from './components/BusinessProfileModal';
 import { CrmModule } from './components/CrmModule';
+import { DebtsModule } from './components/DebtsModule';
 import { InventoryModule } from './components/InventoryModule';
 import { OrdersModule } from './components/OrdersModule';
 import { FinanceModule } from './components/FinanceModule';
@@ -55,6 +56,7 @@ const VALID_TABS: ToolType[] = [
   'crm',
   'inventory',
   'orders',
+  'debts',
   'finance',
   'business-forecast',
   'suppliers',
@@ -181,6 +183,7 @@ function AppContent() {
           {activeTab === 'crm' && <CrmModule />}
           {activeTab === 'inventory' && <InventoryModule />}
           {activeTab === 'orders' && <OrdersModule />}
+          {activeTab === 'debts' && <DebtsModule />}
           {activeTab === 'finance' && <FinanceModule />}
           {activeTab === 'suppliers' && <SuppliersModule />}
           {activeTab === 'staff' && <StaffModule />}

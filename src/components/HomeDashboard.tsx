@@ -29,6 +29,8 @@ import {
   Calculator,
   Flame,
   Clock,
+  Send,
+  Copy,
 } from 'lucide-react';
 import { ToolType, TodayNavigatorPlan } from '../types';
 import { Order, OrderStatus, OrderPaymentStatus, FinancialTransaction } from '../types/business';
@@ -40,6 +42,8 @@ import { getProducts, isLowStock, isOutOfStock } from '../services/inventoryServ
 import { getCustomers } from '../services/crmService';
 import { getTransactions } from '../services/financeService';
 import { getBusinessProfile } from '../services/businessService';
+import { buildDailyReport } from '../services/dailyReportService';
+import { buildTelegramShareUrl } from '../services/debtService';
 import { readScopedCache, writeScopedCache } from '../utils/userCache';
 
 interface HomeDashboardProps {
@@ -65,6 +69,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({ setActiveTab, onOp
   );
 
   const [loading, setLoading] = useState<boolean>(false);
+  const [reportCopied, setReportCopied] = useState<boolean>(false);
 
   // Sync initial cache when authenticated user switches
   useEffect(() => {
@@ -170,6 +175,32 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({ setActiveTab, onOp
     return Math.round(amount || 0).toLocaleString('uz-UZ').replace(/,/g, ' ');
   };
 
+  // Kundalik hisobot (Telegram orqali 1 bosishda yuborish uchun)
+  const dailyReport = React.useMemo(
+    () => buildDailyReport({ companyName, orders, products }),
+    [companyName, orders, products]
+  );
+
+  // "Sotdim" — kassa oynasini bir bosishda ochish
+  const handleQuickSale = () => {
+    try {
+      sessionStorage.setItem('besto_open_quick_sale', '1');
+    } catch {
+      // ignore
+    }
+    setActiveTab('orders');
+  };
+
+  const handleCopyReport = async () => {
+    try {
+      await navigator.clipboard.writeText(dailyReport.text);
+      setReportCopied(true);
+      setTimeout(() => setReportCopied(false), 2000);
+    } catch {
+      // Clipboard bloklangan bo'lsa e'tiborsiz qoldiramiz
+    }
+  };
+
   // Step toggle handler for today plan widget
   const handleToggleTodayStep = (stepIdx: number) => {
     if (!todayPlan || !Array.isArray(todayPlan.actionSteps)) return;
@@ -264,11 +295,11 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({ setActiveTab, onOp
 
           <button
             type="button"
-            onClick={() => setActiveTab('orders')}
-            className="flex-1 md:flex-initial justify-center px-3.5 py-2 sm:px-4 sm:py-2.5 rounded-xl bg-[#173B35] hover:bg-[#112521] text-white text-xs font-bold shadow-xs transition-all btn-tactile flex items-center gap-1.5 cursor-pointer min-h-[38px]"
+            onClick={handleQuickSale}
+            className="flex-1 md:flex-initial justify-center px-3.5 py-2 sm:px-5 sm:py-2.5 rounded-xl bg-[#10B981] hover:bg-[#0E9F6E] text-white text-xs font-black shadow-xs transition-all btn-tactile flex items-center gap-1.5 cursor-pointer min-h-[38px]"
           >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Yangi savdo</span>
+            <Flame className="w-3.5 h-3.5 text-[#FFF7E6]" />
+            <span>⚡ Sotdim</span>
           </button>
         </div>
       </div>
@@ -340,15 +371,15 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({ setActiveTab, onOp
           </div>
         </div>
 
-        {/* KPI 3: Cash Flow & Pending Receivables */}
+        {/* KPI 3: Qarz daftari (nasiya) */}
         <div
-          onClick={() => setActiveTab('orders')}
+          onClick={() => setActiveTab('debts')}
           className="scroll-reveal card-hover-effect bg-white border border-[#E0ECE8] hover:border-[#173B35]/40 rounded-2xl p-3 sm:p-5 shadow-subtle transition-all cursor-pointer group flex flex-col justify-between"
           style={{ '--reveal-delay': '160ms' } as React.CSSProperties}
         >
           <div>
             <div className="flex items-center justify-between gap-1 text-[11px] sm:text-xs font-semibold text-[#52796F]">
-              <span className="truncate">Nasiya / Kutilmoqda</span>
+              <span className="truncate">Qarz daftari</span>
               <div className="w-6 h-6 sm:w-8 sm:h-8 rounded-lg sm:rounded-xl bg-[#F6F8F7] group-hover:bg-[#D7F0E5] text-[#173B35] flex items-center justify-center transition-colors shrink-0">
                 <Receipt className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
               </div>
@@ -407,11 +438,11 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({ setActiveTab, onOp
         <div className="flex items-center gap-2 overflow-x-auto pb-1.5 sm:pb-0 scrollbar-thin -mx-1 px-1 sm:mx-0 sm:px-0">
           <button
             type="button"
-            onClick={() => setActiveTab('orders')}
-            className="px-3.5 py-2 rounded-xl bg-[#173B35] hover:bg-[#112521] text-white text-xs font-bold transition-all btn-tactile whitespace-nowrap flex items-center gap-1.5 cursor-pointer shrink-0 shadow-2xs min-h-[36px]"
+            onClick={handleQuickSale}
+            className="px-3.5 py-2 rounded-xl bg-[#10B981] hover:bg-[#0E9F6E] text-white text-xs font-bold transition-all btn-tactile whitespace-nowrap flex items-center gap-1.5 cursor-pointer shrink-0 shadow-2xs min-h-[36px]"
           >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Savdo kiritish</span>
+            <Flame className="w-3.5 h-3.5" />
+            <span>⚡ Sotdim</span>
           </button>
           <button
             type="button"
@@ -716,6 +747,70 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({ setActiveTab, onOp
 
         {/* RIGHT COLUMN: Today's Focus & Inventory Warnings (4 cols) */}
         <div className="lg:col-span-4 space-y-5 sm:space-y-6">
+          {/* Card: Kunlik hisobot -> Telegram */}
+          <div
+            className="scroll-reveal card-hover-effect bg-white border border-[#E0ECE8] rounded-2xl p-4 sm:p-5 shadow-subtle space-y-3"
+            style={{ '--reveal-delay': '100ms' } as React.CSSProperties}
+          >
+            <div className="flex items-center justify-between pb-2.5 sm:pb-3 border-b border-[#E0ECE8]">
+              <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#173B35]">
+                <FileText className="w-4 h-4 text-[#F5B85C]" />
+                <span>Kunlik hisobot</span>
+              </div>
+              <span className="text-[11px] font-mono text-[#52796F]">{dailyReport.dateLabel}</span>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2 text-center">
+              <div className="p-2 rounded-xl bg-[#F6F8F7] border border-[#E0ECE8]">
+                <span className="text-[10px] text-[#52796F] block">Savdo</span>
+                <span className="text-[11px] sm:text-xs font-black font-mono text-[#112521] tabular-nums block mt-0.5 break-words">
+                  {formatCurrency(dailyReport.revenue)}
+                </span>
+              </div>
+              <div className="p-2 rounded-xl bg-[#F6F8F7] border border-[#E0ECE8]">
+                <span className="text-[10px] text-[#52796F] block">Foyda</span>
+                <span className="text-[11px] sm:text-xs font-black font-mono text-emerald-800 tabular-nums block mt-0.5 break-words">
+                  {formatCurrency(dailyReport.profit)}
+                </span>
+              </div>
+              <div className="p-2 rounded-xl bg-[#F6F8F7] border border-[#E0ECE8]">
+                <span className="text-[10px] text-[#52796F] block">Savdo soni</span>
+                <span className="text-[11px] sm:text-xs font-black font-mono text-[#112521] tabular-nums block mt-0.5">
+                  {dailyReport.orderCount} ta
+                </span>
+              </div>
+            </div>
+
+            {dailyReport.lowStockCount > 0 && (
+              <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] font-semibold text-amber-900 flex items-center gap-2">
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-amber-700" />
+                <span>{dailyReport.lowStockCount} ta tovar kam qolgan — hisobotda ko‘rsatiladi</span>
+              </div>
+            )}
+
+            <div className="flex items-center gap-2">
+              <a
+                href={buildTelegramShareUrl(dailyReport.text)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex-1 px-3 py-2.5 rounded-xl bg-[#173B35] hover:bg-[#112521] text-white text-xs font-bold transition-all btn-tactile flex items-center justify-center gap-1.5 min-h-[40px]"
+              >
+                <Send className="w-3.5 h-3.5 text-[#F5B85C]" />
+                <span>Telegramga yuborish</span>
+              </a>
+              <button
+                type="button"
+                onClick={handleCopyReport}
+                title="Matnni nusxalash"
+                aria-label="Matnni nusxalash"
+                className="px-3 py-2.5 rounded-xl bg-[#F6F8F7] hover:bg-[#E0ECE8] border border-[#E0ECE8] text-[#173B35] text-xs font-bold transition-all btn-tactile flex items-center gap-1.5 cursor-pointer min-h-[40px]"
+              >
+                {reportCopied ? <CheckCircle2 className="w-4 h-4 text-emerald-700" /> : <Copy className="w-4 h-4" />}
+                <span>{reportCopied ? 'Nusxa olindi' : 'Nusxalash'}</span>
+              </button>
+            </div>
+          </div>
+
           {/* Card: Today's Focus Plan */}
           <div 
             className="scroll-reveal card-hover-effect bg-white border border-[#E0ECE8] rounded-2xl p-4 sm:p-5 shadow-subtle space-y-3 sm:space-y-4"

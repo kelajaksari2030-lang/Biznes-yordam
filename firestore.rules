@@ -125,6 +125,13 @@ service cloud.firestore {
           && (!('stockDeducted' in existing()) || existing().stockDeducted == false);
       }
 
+      // Qarz daftari (Debts / Nasiya)
+      match /debts/{debtId} {
+        allow get, list: if isOwner(userId);
+        allow create, update: if isOwner(userId) && incoming().userId == userId;
+        allow delete: if isOwner(userId);
+      }
+
       // Financial Transactions (Expenses & Ledger - Strictly isolated per user)
       match /transactions/{transactionId} {
         allow get, list: if isOwner(userId);

@@ -13,6 +13,7 @@ export type ToolType =
   | 'crm'
   | 'inventory'
   | 'orders'
+  | 'debts'
   | 'finance'
   | 'business-forecast'
   | 'suppliers'

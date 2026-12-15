@@ -56,6 +56,18 @@ export const OrdersModule: React.FC = () => {
   // Quick Sale (POS) State
   const [isQuickSaleOpen, setIsQuickSaleOpen] = useState(false);
 
+  // "Sotdim" tugmasi bosh sahifadan shu sahifaga o'tganda kassani darhol ochadi
+  useEffect(() => {
+    try {
+      if (sessionStorage.getItem('besto_open_quick_sale') === '1') {
+        sessionStorage.removeItem('besto_open_quick_sale');
+        setIsQuickSaleOpen(true);
+      }
+    } catch {
+      // sessionStorage bloklangan bo'lsa e'tiborsiz qoldiramiz
+    }
+  }, []);
+
   // Filters & Search
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<OrderStatus | 'all'>('all');

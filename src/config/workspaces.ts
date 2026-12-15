@@ -15,6 +15,7 @@ import {
   Users,
   Gift,
   MessageSquare,
+  HandCoins,
   FlaskConical,
   FileText,
   Sparkles,
@@ -66,10 +67,11 @@ export const WORKSPACES: WorkspaceDef[] = [
   {
     id: 'customers',
     title: 'Mijozlar',
-    subtitle: "CRM bazasi va mijozlarga tezkor javob shablonlari",
+    subtitle: "CRM bazasi, qarz daftari va mijozlarga tezkor javob shablonlari",
     defaultTab: 'crm',
     tabs: [
       { id: 'crm', label: 'CRM bazasi', icon: Users },
+      { id: 'debts', label: 'Qarz daftari', icon: HandCoins },
       { id: 'reply-templates', label: 'Javoblar', icon: MessageSquare },
     ],
   },

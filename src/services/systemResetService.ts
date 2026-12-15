@@ -12,6 +12,7 @@ import { clearAllUserBusinessCaches } from '../utils/userCache';
 /** User-owned collections that hold operational data / history. */
 export const RESETTABLE_COLLECTIONS = [
   'customers',
+  'debts',
   'products',
   'orders',
   'transactions',
