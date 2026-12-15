@@ -1,8 +1,15 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { X, CheckCircle2, Sparkles, Clock, Info } from 'lucide-react';
+import { X, CheckCircle2, Sparkles, Info, Copy, Check, Upload, Loader2, ArrowLeft, Clock } from 'lucide-react';
 import { PLANS } from '../config/plans';
 import { useAuth } from '../context/AuthContext';
-import { initiateClickPayment, getBackendBaseUrl } from '../services/payment';
+import {
+  createManualOrder,
+  submitManualReceipt,
+  getManualOrderStatus,
+  compressImageToDataUrl,
+  formatSom,
+  type CreatedManualOrder,
+} from '../services/manualPayment';
 
 interface PricingModalProps {
   isOpen: boolean;
@@ -10,70 +17,177 @@ interface PricingModalProps {
 }
 
 export const PricingModal: React.FC<PricingModalProps> = ({ isOpen, onClose }) => {
-  const { currentPlan, user, refreshProfileAndUsage } = useAuth();
+  const { user, refreshProfileAndUsage } = useAuth();
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const [loadingPlan, setLoadingPlan] = useState<string | null>(null);
-  const [errorState, setErrorState] = useState<{ plan: 'pro' | 'ultra' | 'auth'; message: string } | null>(null);
-  const [orderId, setOrderId] = useState<string | null>(null);
+  const [errorState, setErrorState] = useState<{ plan: 'pro' | 'ultra' | 'auth' | 'general'; message: string } | null>(null);
   const [paymentStatus, setPaymentStatus] = useState<string | null>(null);
   const [paidPlan, setPaidPlan] = useState<'pro' | 'ultra' | null>(null);
 
-  useEffect(() => {
-    if (!orderId || !isOpen) return;
-    let cancelled = false;
-    const baseUrl = getBackendBaseUrl();
+  // Karta orqali to'lov oqimi
+  const [checkout, setCheckout] = useState<CreatedManualOrder | null>(null);
+  const [receiptNote, setReceiptNote] = useState('');
+  const [receiptImage, setReceiptImage] = useState<string | null>(null);
+  const [receiptImageBusy, setReceiptImageBusy] = useState(false);
+  const [sendingReceipt, setSendingReceipt] = useState(false);
+  const [receiptSent, setReceiptSent] = useState(false);
+  const [receiptTelegramSent, setReceiptTelegramSent] = useState(false);
+  const [receiptError, setReceiptError] = useState<string | null>(null);
+  const [copied, setCopied] = useState<'card' | 'code' | null>(null);
 
-    const interval = setInterval(async () => {
+  // Admin tasdiqlashini kutish (polling)
+  useEffect(() => {
+    if (!checkout?.orderId || !user) return;
+    let cancelled = false;
+    const activeOrder = checkout;
+
+    const checkStatus = async () => {
       if (cancelled) return;
       try {
-        const token = await user?.getIdToken();
+        const token = await user.getIdToken();
         if (!token) return;
-        const response = await fetch(`${baseUrl}/api/payment/click/status/${orderId}`, {
-          headers: { Authorization: `Bearer ${token}` }
-        });
-        if (!response.ok) return;
-        const data = await response.json();
-        if (data.success && !cancelled) {
-          if (data.status === 'paid') {
-            setPaymentStatus('To\'lov muvaffaqiyatli amalga oshirildi!');
-            setPaidPlan(data.plan === 'ultra' ? 'ultra' : 'pro');
-            setOrderId(null);
-            void refreshProfileAndUsage();
-          } else if (data.status === 'cancelled') {
-            setPaymentStatus('To\'lov bekor qilindi.');
-            setOrderId(null);
-          }
+        const data = await getManualOrderStatus(activeOrder.orderId, token);
+        if (cancelled) return;
+        if (data.status === 'paid') {
+          const plan = data.plan === 'ultra' ? 'ultra' : activeOrder.plan;
+          setPaymentStatus("To'lov tasdiqlandi! Tarifingiz faollashdi.");
+          setPaidPlan(plan);
+          setCheckout(null);
+          setReceiptNote('');
+          setReceiptImage(null);
+          setReceiptSent(false);
+          setReceiptError(null);
+          void refreshProfileAndUsage();
+        } else if (data.status === 'rejected') {
+          setErrorState({
+            plan: activeOrder.plan,
+            message: "To'lov rad etildi. Savollar bo'lsa, administrator bilan bog'laning.",
+          });
+          setCheckout(null);
+          setReceiptNote('');
+          setReceiptImage(null);
+          setReceiptSent(false);
+          setReceiptError(null);
         }
       } catch (err) {
-        console.error('Polling error', err);
+        // Tarmoq xatosi — keyingi urinishda qayta tekshiriladi
+        console.error('Manual payment status polling error', err);
       }
-    }, 3000);
+    };
+
+    void checkStatus();
+    const interval = setInterval(checkStatus, 4000);
     return () => {
       cancelled = true;
       clearInterval(interval);
     };
-  }, [orderId, user, isOpen]);
+  }, [checkout, user, refreshProfileAndUsage]);
+
+  const handleCopy = async (text: string, field: 'card' | 'code') => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        ta.remove();
+      }
+      setCopied(field);
+      setTimeout(() => setCopied((prev) => (prev === field ? null : prev)), 1800);
+    } catch {
+      // ignore
+    }
+  };
 
   const handlePayment = async (plan: 'pro' | 'ultra') => {
     if (!user) {
-      setErrorState({ plan: 'auth', message: 'To\'lov qilish uchun tizimga kirishingiz kerak.' });
+      setErrorState({ plan: 'auth', message: "To'lov qilish uchun tizimga kirishingiz kerak." });
       return;
     }
     setLoadingPlan(plan);
     setErrorState(null);
+    setPaymentStatus(null);
     try {
       const token = await user.getIdToken(true);
-      const { paymentUrl, orderId } = await initiateClickPayment(plan, token, user);
-      setOrderId(orderId);
-      setPaymentStatus('To\'lov tizimiga yo\'naltirilmoqda...');
-      window.location.href = paymentUrl;
+      const order = await createManualOrder(plan, token);
+      setCheckout(order);
+      setReceiptNote('');
+      setReceiptImage(null);
+      setReceiptSent(false);
+      setReceiptTelegramSent(false);
+      setReceiptError(null);
+      setCopied(null);
     } catch (err: any) {
       setErrorState({
         plan,
-        message: err?.message || 'To\'lovni boshlashda xatolik yuz berdi.',
+        message: err?.message || "To'lovni boshlashda xatolik yuz berdi.",
       });
+    } finally {
       setLoadingPlan(null);
     }
+  };
+
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setReceiptError(null);
+    setReceiptImageBusy(true);
+    try {
+      const dataUrl = await compressImageToDataUrl(file);
+      setReceiptImage(dataUrl);
+    } catch (err: any) {
+      setReceiptError(err?.message || "Rasmni tayyorlab bo'lmadi.");
+    } finally {
+      setReceiptImageBusy(false);
+    }
+  };
+
+  const handleSendReceipt = async () => {
+    if (!user || !checkout) return;
+    if (!receiptImage && !receiptNote.trim()) {
+      setReceiptError("Chek rasmini yuklang yoki izoh yozing.");
+      return;
+    }
+    setSendingReceipt(true);
+    setReceiptError(null);
+    try {
+      const token = await user.getIdToken(true);
+      const res = await submitManualReceipt(
+        checkout.orderId,
+        {
+          note: receiptNote.trim(),
+          ...(receiptImage ? { screenshotDataUrl: receiptImage } : {}),
+        },
+        token
+      );
+      if (res.status === 'paid') {
+        setPaymentStatus("To'lov tasdiqlandi! Tarifingiz faollashdi.");
+        setPaidPlan(checkout.plan);
+        setCheckout(null);
+        void refreshProfileAndUsage();
+      } else {
+        setReceiptSent(true);
+        setReceiptTelegramSent(res.telegramSent);
+      }
+    } catch (err: any) {
+      setReceiptError(err?.message || "Chekni yuborishda xatolik yuz berdi.");
+    } finally {
+      setSendingReceipt(false);
+    }
+  };
+
+  const handleBackToPlans = () => {
+    setCheckout(null);
+    setReceiptNote('');
+    setReceiptImage(null);
+    setReceiptSent(false);
+    setReceiptTelegramSent(false);
+    setReceiptError(null);
+    setErrorState(null);
   };
 
   // Prevent background body scroll chaining while modal is active
@@ -97,7 +211,7 @@ export const PricingModal: React.FC<PricingModalProps> = ({ isOpen, onClose }) =
   if (!isOpen) return null;
 
   return (
-    <div 
+    <div
       className="fixed inset-0 z-50 bg-[#251A14]/50 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6 overflow-hidden overscroll-none"
       onClick={(e) => {
         if (e.target === e.currentTarget) {
@@ -106,7 +220,7 @@ export const PricingModal: React.FC<PricingModalProps> = ({ isOpen, onClose }) =
       }}
       role="presentation"
     >
-      <div 
+      <div
         className="bg-white rounded-3xl max-w-3xl w-full shadow-modal border border-[#E0ECE8] flex flex-col max-h-[92dvh] sm:max-h-[90vh] overflow-hidden"
         role="dialog"
         aria-modal="true"
@@ -114,9 +228,9 @@ export const PricingModal: React.FC<PricingModalProps> = ({ isOpen, onClose }) =
         onClick={(e) => e.stopPropagation()}
       >
         {paymentStatus && (
-           <div className="p-4 bg-green-50 text-green-800 text-center font-bold">
-             {paymentStatus}
-           </div>
+          <div className="p-4 bg-green-50 text-green-800 text-center font-bold">
+            {paymentStatus}
+          </div>
         )}
         {/* Sticky/Fixed Header - Always stays at top, X close button always accessible */}
         <div className="shrink-0 px-6 sm:px-8 pt-6 pb-4 border-b border-[#E0ECE8] flex items-start justify-between gap-4 bg-white z-10">
@@ -128,8 +242,8 @@ export const PricingModal: React.FC<PricingModalProps> = ({ isOpen, onClose }) =
             <h3 id="pricing-modal-title" className="text-xl font-bold text-[#173B35] mt-1">
               BESTO obuna shartlari
             </h3>
-                        <p className="text-xs text-[#52796F] mt-0.5">
-              Biznesingiz hajmiga mos tarifni tanlang. To'lovdan keyin yangi imkoniyatlar darhol faollashadi.
+            <p className="text-xs text-[#52796F] mt-0.5">
+              Biznesingiz hajmiga mos tarifni tanlang. To'lov admin tomonidan tasdiqlangach, yangi imkoniyatlar darhol faollashadi.
             </p>
           </div>
           <button
@@ -141,8 +255,8 @@ export const PricingModal: React.FC<PricingModalProps> = ({ isOpen, onClose }) =
           </button>
         </div>
 
-        {/* Scrollable Content Container - Primary scroll target supporting bidirectional touch gestures */}
-        <div 
+        {/* Scrollable Content Container */}
+        <div
           ref={scrollContainerRef}
           className="flex-1 overflow-y-auto overscroll-contain p-6 sm:p-8 space-y-6 touch-pan-y"
           style={{
@@ -178,188 +292,355 @@ export const PricingModal: React.FC<PricingModalProps> = ({ isOpen, onClose }) =
             </div>
           )}
 
-          {/* Notice on payments & authoritative security */}
-          <div className="p-3.5 bg-[#F6F8F7] border border-[#D7F0E5] rounded-2xl text-xs text-[#173B35] flex items-start gap-2.5">
-            <Info className="w-4 h-4 text-[#173B35] shrink-0 mt-0.5" />
-            <div className="leading-relaxed">
-              <strong>To'lov va xavfsizlik:</strong> Pro va Ultra tariflariga o'tish Click xavfsiz to'lov shlyuzi orqali amalga oshiriladi. To'lov tasdiqlangach, tarifingiz va kvotalaringiz avtomatik ravishda darhol faollashadi.
-            </div>
-          </div>
-
-          {/* 3 Plans Grid */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-            {/* Free Plan */}
-            <div className="bg-white border-2 border-[#D7F0E5] rounded-2xl p-5 shadow-card flex flex-col justify-between space-y-4 relative">
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold uppercase tracking-wider text-[#173B35]">
-                    {PLANS.free.name}
-                  </span>
-                  <span className="text-[10px] font-bold text-[#173B35] bg-[#D7F0E5] px-2 py-0.5 rounded-full">
-                    Faol tarif
-                  </span>
-                </div>
-
-                <div>
-                  <div className="text-2xl font-extrabold text-[#173B35] font-mono">
-                    {PLANS.free.priceLabel}
-                  </div>
-                  <p className="text-[11px] text-[#173B35]/70 mt-1">
-                    {PLANS.free.description}
-                  </p>
-                </div>
-
-                {/* Limits highlight */}
-                <div className="p-3 bg-[#F6F8F7] rounded-xl border border-[#E0ECE8] space-y-1 text-xs">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[#173B35]/80">Kunlik reklama matnlari:</span>
-                    <strong className="text-[#173B35] font-mono">{PLANS.free.dailyAdLimit} ta</strong>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-[#173B35]/80">Shaxsiy shablonlar:</span>
-                    <strong className="text-[#173B35] font-mono">{PLANS.free.customTemplateLimit} ta</strong>
-                  </div>
-                </div>
-
-                {/* Feature list */}
-                <div className="space-y-2 pt-2 border-t border-[#E0ECE8] text-xs text-[#173B35]/80">
-                  {PLANS.free.features.map((feat, idx) => (
-                    <div key={idx} className="flex items-start gap-2">
-                      <CheckCircle2 className="w-3.5 h-3.5 text-[#173B35] shrink-0 mt-0.5" />
-                      <span>{feat}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              <button
-                disabled
-                className="w-full py-2.5 px-4 text-xs font-bold text-[#173B35]/70 bg-[#F6F8F7] border border-[#D7F0E5] rounded-xl opacity-90 cursor-default"
-              >
-                Hozirgi faol tarifingiz
-              </button>
-            </div>
-
-            {/* Pro Plan */}
-            <div className="bg-white border-2 border-[#F5B85C] rounded-2xl p-5 shadow-card flex flex-col justify-between space-y-4 relative">
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold uppercase tracking-wider text-[#173B35]">
-                    {PLANS.pro.name}
-                  </span>
-                  <span className="text-[10px] font-bold text-[#173B35] bg-[#F5B85C]/30 border border-[#F5B85C] px-2 py-0.5 rounded-full">
-                    {PLANS.pro.badge}
-                  </span>
-                </div>
-
-                <div>
-                  <div className="text-2xl font-extrabold text-[#173B35] font-mono">
-                    {PLANS.pro.priceLabel}
-                  </div>
-                  <p className="text-[11px] text-[#173B35]/70 mt-1">
-                    {PLANS.pro.description}
-                  </p>
-                </div>
-
-                {/* Limits highlight */}
-                <div className="p-3 bg-[#F6F8F7] rounded-xl border border-[#E0ECE8] space-y-1 text-xs">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[#173B35]/80">Kunlik reklama matnlari:</span>
-                    <strong className="text-[#173B35] font-mono">{PLANS.pro.dailyAdLimit} ta</strong>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-[#173B35]/80">Shaxsiy shablonlar:</span>
-                    <strong className="text-[#173B35] font-mono">{PLANS.pro.customTemplateLimit} ta</strong>
-                  </div>
-                </div>
-
-                {/* Feature list */}
-                <div className="space-y-2 pt-2 border-t border-[#E0ECE8] text-xs text-[#173B35]/80">
-                  {PLANS.pro.features.map((feat, idx) => (
-                    <div key={idx} className="flex items-start gap-2">
-                      <CheckCircle2 className="w-3.5 h-3.5 text-[#173B35] shrink-0 mt-0.5" />
-                      <span>{feat}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              <div>
+          {/* Checkout: Karta orqali to'lov */}
+          {checkout ? (
+            <div className="space-y-5">
+              <div className="flex items-center justify-between gap-3">
                 <button
-                  onClick={() => handlePayment('pro')}
-                  disabled={loadingPlan === 'pro'}
-                  className="w-full py-3 px-4 min-h-[44px] bg-[#173B35] hover:bg-[#112521] text-white rounded-xl font-bold transition-all btn-tactile disabled:opacity-50 shadow-xs cursor-pointer"
+                  type="button"
+                  onClick={handleBackToPlans}
+                  className="inline-flex items-center gap-1.5 text-xs font-bold text-[#52796F] hover:text-[#173B35] min-h-[36px] cursor-pointer"
                 >
-                  {loadingPlan === 'pro' ? 'Kutilmoqda...' : 'Click orqali to\'lash'}
+                  <ArrowLeft className="w-4 h-4" />
+                  <span>Tariflarga qaytish</span>
                 </button>
-                {errorState?.plan === 'pro' && (
-                  <p className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg p-2 mt-2 text-center">
-                    {errorState.message}
+                <span className="px-2.5 py-1 rounded-full text-[10px] font-extrabold bg-[#D7F0E5] text-[#173B35]">
+                  {PLANS[checkout.plan].name} tarifi
+                </span>
+              </div>
+
+              <div className="bg-[#F6F8F7] border-2 border-[#173B35] rounded-2xl p-4 sm:p-5 space-y-4">
+                <div className="space-y-1">
+                  <p className="text-xs font-bold uppercase tracking-wider text-[#52796F]">To'lov summasi</p>
+                  <p className="text-2xl sm:text-3xl font-black text-[#173B35] font-mono">
+                    {formatSom(checkout.amount)}
                   </p>
+                </div>
+
+                {/* Karta raqami */}
+                <div className="bg-white rounded-xl border border-[#E0ECE8] p-3.5 space-y-1.5">
+                  <p className="text-[11px] font-semibold text-gray-500">Karta raqami (shu kartaga o'tkazing)</p>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono text-base sm:text-lg font-extrabold tracking-wide text-[#112521] break-all">
+                      {checkout.cardNumber}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleCopy(checkout.cardNumber.replace(/\s+/g, ''), 'card')}
+                      className="shrink-0 inline-flex items-center gap-1 px-2.5 py-2 min-h-[36px] rounded-lg bg-[#D7F0E5] text-[#173B35] text-[11px] font-bold cursor-pointer"
+                    >
+                      {copied === 'card' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                      <span>{copied === 'card' ? 'Nusxalandi' : 'Nusxalash'}</span>
+                    </button>
+                  </div>
+                  <p className="text-xs text-gray-600">Karta egasi: <span className="font-bold text-[#112521]">{checkout.cardOwner}</span></p>
+                </div>
+
+                {/* Buyurtma kodi */}
+                <div className="bg-[#FFF8EA] rounded-xl border border-[#F5B85C]/60 p-3.5 space-y-1.5">
+                  <p className="text-[11px] font-semibold text-[#8A5A12]">Buyurtma kodi (izohda yozing yoki chekda ko'rsating)</p>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono text-lg font-black tracking-wider text-[#173B35]">#{checkout.code}</span>
+                    <button
+                      type="button"
+                      onClick={() => handleCopy(checkout.code, 'code')}
+                      className="shrink-0 inline-flex items-center gap-1 px-2.5 py-2 min-h-[36px] rounded-lg bg-white border border-[#F5B85C] text-[#173B35] text-[11px] font-bold cursor-pointer"
+                    >
+                      {copied === 'code' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                      <span>{copied === 'code' ? 'Nusxalandi' : 'Nusxalash'}</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Qadamlar */}
+                <ol className="text-xs text-[#173B35]/90 space-y-1.5 list-decimal list-inside">
+                  <li>Yuqoridagi kartaga <strong>{formatSom(checkout.amount)}</strong> o'tkazing.</li>
+                  <li>To'lov chekini (skrinshotini) pastga yuklang yoki izoh yozing.</li>
+                  <li>Admin tasdiqlagach, <strong>{PLANS[checkout.plan].name}</strong> tarifi avtomatik ochiladi.</li>
+                </ol>
+
+                {receiptSent ? (
+                  <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 space-y-1.5">
+                    <p className="text-xs font-extrabold text-emerald-900 flex items-center gap-2">
+                      <Clock className="w-4 h-4" />
+                      <span>Chek yuborildi. Admin tasdiqlashini kutmoqda...</span>
+                    </p>
+                    <p className="text-[11px] text-emerald-800 leading-relaxed">
+                      {receiptTelegramSent
+                        ? "Chekingiz adminning Telegramiga ham yuborildi. "
+                        : "Chekingiz admin panelda ko'rindi. "}
+                      Tasdiqlangach, bu oyna avtomatik yangilanadi va tarifingiz ochiladi. Oynani yopmang yoki keyinroq qayta oching.
+                    </p>
+                    <div className="flex items-center gap-2 text-[11px] font-bold text-emerald-800">
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>Tekshirilmoqda...</span>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    <div>
+                      <label className="block text-xs font-bold text-[#112521] mb-1.5">
+                        To'lov cheki (skrinshot)
+                      </label>
+                      <label className="flex items-center justify-center gap-2 w-full min-h-[44px] px-3 py-2.5 rounded-xl border-2 border-dashed border-[#173B35]/30 bg-white text-xs font-bold text-[#173B35] cursor-pointer hover:bg-[#F6F8F7]">
+                        {receiptImageBusy ? (
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                        ) : (
+                          <Upload className="w-4 h-4" />
+                        )}
+                        <span>{receiptImage ? "Boshqa rasm tanlash" : 'Chek rasmini tanlash (JPG, PNG)'}</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={handleFileChange}
+                          disabled={receiptImageBusy}
+                        />
+                      </label>
+                      {receiptImage && (
+                        <div className="mt-2 flex items-center gap-3">
+                          <img
+                            src={receiptImage}
+                            alt="Chek skrinshoti"
+                            className="w-16 h-16 object-cover rounded-lg border border-[#E0ECE8]"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setReceiptImage(null)}
+                            className="text-[11px] font-bold text-rose-700 min-h-[36px] px-2 cursor-pointer"
+                          >
+                            O'chirish
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-[#112521] mb-1.5">
+                        Izoh (ixtiyoriy)
+                      </label>
+                      <textarea
+                        value={receiptNote}
+                        onChange={(e) => setReceiptNote(e.target.value)}
+                        maxLength={300}
+                        rows={2}
+                        placeholder="Masalan: to'lov qildim, ismim ... / karta oxirgi 4 raqami"
+                        className="w-full px-3 py-2.5 rounded-xl border border-[#E0ECE8] text-xs text-[#112521] bg-white resize-none focus:outline-none focus:ring-2 focus:ring-[#173B35]/30"
+                      />
+                    </div>
+
+                    {receiptError && (
+                      <p className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg p-2.5">
+                        {receiptError}
+                      </p>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={handleSendReceipt}
+                      disabled={sendingReceipt || receiptImageBusy}
+                      className="w-full py-3 px-4 min-h-[44px] bg-[#173B35] hover:bg-[#112521] text-white rounded-xl font-bold text-xs transition-all btn-tactile disabled:opacity-50 cursor-pointer inline-flex items-center justify-center gap-2"
+                    >
+                      {sendingReceipt ? (
+                        <>
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                          <span>Yuborilmoqda...</span>
+                        </>
+                      ) : (
+                        <>
+                          <CheckCircle2 className="w-4 h-4" />
+                          <span>Chekni yuborish</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
                 )}
               </div>
             </div>
-
-            {/* Ultra Plan */}
-            <div className="bg-[#173B35] text-white rounded-2xl p-5 shadow-card flex flex-col justify-between space-y-4 relative border border-[#112521]">
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold uppercase tracking-wider text-[#D7F0E5]">
-                    {PLANS.ultra.name}
-                  </span>
-                  <span className="text-[10px] font-bold text-[#173B35] bg-[#F5B85C] px-2 py-0.5 rounded-full shadow-xs">
-                    {PLANS.ultra.badge}
-                  </span>
+          ) : (
+            <>
+              {/* Notice on payments & authoritative security */}
+              <div className="p-3.5 bg-[#F6F8F7] border border-[#D7F0E5] rounded-2xl text-xs text-[#173B35] flex items-start gap-2.5">
+                <Info className="w-4 h-4 text-[#173B35] shrink-0 mt-0.5" />
+                <div className="leading-relaxed">
+                  <strong>To'lov va xavfsizlik:</strong> Pro va Ultra tariflariga o'tish karta orqali amalga oshiriladi.
+                  Kartaga to'lov qilib, chekni yuboring. Admin tasdiqlagach, tarifingiz va kvotalaringiz darhol faollashadi.
                 </div>
+              </div>
 
-                <div>
-                  <div className="text-2xl font-extrabold text-[#F5B85C] font-mono">
-                    {PLANS.ultra.priceLabel}
-                  </div>
-                  <p className="text-[11px] text-[#D7F0E5]/80 mt-1">
-                    {PLANS.ultra.description}
-                  </p>
-                </div>
-
-                {/* Limits highlight */}
-                <div className="p-3 bg-[#112521] rounded-xl border border-white/10 space-y-1 text-xs">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[#D7F0E5]/80">Kunlik reklama matnlari:</span>
-                    <strong className="text-[#F5B85C] font-mono">{PLANS.ultra.dailyAdLimit} ta</strong>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-[#D7F0E5]/80">Shaxsiy shablonlar:</span>
-                    <strong className="text-[#F5B85C] font-mono">{PLANS.ultra.customTemplateLimit}+ ta</strong>
-                  </div>
-                </div>
-
-                {/* Feature list */}
-                <div className="space-y-2 pt-2 border-t border-white/15 text-xs text-[#D7F0E5]">
-                  {PLANS.ultra.features.map((feat, idx) => (
-                    <div key={idx} className="flex items-start gap-2">
-                      <CheckCircle2 className="w-3.5 h-3.5 text-[#F5B85C] shrink-0 mt-0.5" />
-                      <span>{feat}</span>
+              {/* 3 Plans Grid */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+                {/* Free Plan */}
+                <div className="bg-white border-2 border-[#D7F0E5] rounded-2xl p-5 shadow-card flex flex-col justify-between space-y-4 relative">
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold uppercase tracking-wider text-[#173B35]">
+                        {PLANS.free.name}
+                      </span>
+                      <span className="text-[10px] font-bold text-[#173B35] bg-[#D7F0E5] px-2 py-0.5 rounded-full">
+                        Faol tarif
+                      </span>
                     </div>
-                  ))}
+
+                    <div>
+                      <div className="text-2xl font-extrabold text-[#173B35] font-mono">
+                        {PLANS.free.priceLabel}
+                      </div>
+                      <p className="text-[11px] text-[#173B35]/70 mt-1">
+                        {PLANS.free.description}
+                      </p>
+                    </div>
+
+                    <div className="p-3 bg-[#F6F8F7] rounded-xl border border-[#E0ECE8] space-y-1 text-xs">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[#173B35]/80">Kunlik reklama matnlari:</span>
+                        <strong className="text-[#173B35] font-mono">{PLANS.free.dailyAdLimit} ta</strong>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-[#173B35]/80">Shaxsiy shablonlar:</span>
+                        <strong className="text-[#173B35] font-mono">{PLANS.free.customTemplateLimit} ta</strong>
+                      </div>
+                    </div>
+
+                    <div className="space-y-2 pt-2 border-t border-[#E0ECE8] text-xs text-[#173B35]/80">
+                      {PLANS.free.features.map((feat, idx) => (
+                        <div key={idx} className="flex items-start gap-2">
+                          <CheckCircle2 className="w-3.5 h-3.5 text-[#173B35] shrink-0 mt-0.5" />
+                          <span>{feat}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  <button
+                    disabled
+                    className="w-full py-2.5 px-4 text-xs font-bold text-[#173B35]/70 bg-[#F6F8F7] border border-[#D7F0E5] rounded-xl opacity-90 cursor-default"
+                  >
+                    Hozirgi faol tarifingiz
+                  </button>
+                </div>
+
+                {/* Pro Plan */}
+                <div className="bg-white border-2 border-[#F5B85C] rounded-2xl p-5 shadow-card flex flex-col justify-between space-y-4 relative">
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold uppercase tracking-wider text-[#173B35]">
+                        {PLANS.pro.name}
+                      </span>
+                      <span className="text-[10px] font-bold text-[#173B35] bg-[#F5B85C]/30 border border-[#F5B85C] px-2 py-0.5 rounded-full">
+                        {PLANS.pro.badge}
+                      </span>
+                    </div>
+
+                    <div>
+                      <div className="text-2xl font-extrabold text-[#173B35] font-mono">
+                        {PLANS.pro.priceLabel}
+                      </div>
+                      <p className="text-[11px] text-[#173B35]/70 mt-1">
+                        {PLANS.pro.description}
+                      </p>
+                    </div>
+
+                    <div className="p-3 bg-[#F6F8F7] rounded-xl border border-[#E0ECE8] space-y-1 text-xs">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[#173B35]/80">Kunlik reklama matnlari:</span>
+                        <strong className="text-[#173B35] font-mono">{PLANS.pro.dailyAdLimit} ta</strong>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-[#173B35]/80">Shaxsiy shablonlar:</span>
+                        <strong className="text-[#173B35] font-mono">{PLANS.pro.customTemplateLimit} ta</strong>
+                      </div>
+                    </div>
+
+                    <div className="space-y-2 pt-2 border-t border-[#E0ECE8] text-xs text-[#173B35]/80">
+                      {PLANS.pro.features.map((feat, idx) => (
+                        <div key={idx} className="flex items-start gap-2">
+                          <CheckCircle2 className="w-3.5 h-3.5 text-[#173B35] shrink-0 mt-0.5" />
+                          <span>{feat}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div>
+                    <button
+                      onClick={() => handlePayment('pro')}
+                      disabled={loadingPlan === 'pro'}
+                      className="w-full py-3 px-4 min-h-[44px] bg-[#173B35] hover:bg-[#112521] text-white rounded-xl font-bold transition-all btn-tactile disabled:opacity-50 shadow-xs cursor-pointer"
+                    >
+                      {loadingPlan === 'pro' ? 'Kutilmoqda...' : "Karta orqali to'lash"}
+                    </button>
+                    {errorState?.plan === 'pro' && (
+                      <p className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg p-2 mt-2 text-center">
+                        {errorState.message}
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                {/* Ultra Plan */}
+                <div className="bg-[#173B35] text-white rounded-2xl p-5 shadow-card flex flex-col justify-between space-y-4 relative border border-[#112521]">
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold uppercase tracking-wider text-[#D7F0E5]">
+                        {PLANS.ultra.name}
+                      </span>
+                      <span className="text-[10px] font-bold text-[#173B35] bg-[#F5B85C] px-2 py-0.5 rounded-full shadow-xs">
+                        {PLANS.ultra.badge}
+                      </span>
+                    </div>
+
+                    <div>
+                      <div className="text-2xl font-extrabold text-[#F5B85C] font-mono">
+                        {PLANS.ultra.priceLabel}
+                      </div>
+                      <p className="text-[11px] text-[#D7F0E5]/80 mt-1">
+                        {PLANS.ultra.description}
+                      </p>
+                    </div>
+
+                    <div className="p-3 bg-[#112521] rounded-xl border border-white/10 space-y-1 text-xs">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[#D7F0E5]/80">Kunlik reklama matnlari:</span>
+                        <strong className="text-[#F5B85C] font-mono">{PLANS.ultra.dailyAdLimit} ta</strong>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-[#D7F0E5]/80">Shaxsiy shablonlar:</span>
+                        <strong className="text-[#F5B85C] font-mono">{PLANS.ultra.customTemplateLimit}+ ta</strong>
+                      </div>
+                    </div>
+
+                    <div className="space-y-2 pt-2 border-t border-white/15 text-xs text-[#D7F0E5]">
+                      {PLANS.ultra.features.map((feat, idx) => (
+                        <div key={idx} className="flex items-start gap-2">
+                          <CheckCircle2 className="w-3.5 h-3.5 text-[#F5B85C] shrink-0 mt-0.5" />
+                          <span>{feat}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div>
+                    <button
+                      onClick={() => handlePayment('ultra')}
+                      disabled={loadingPlan === 'ultra'}
+                      className="w-full py-3 px-4 min-h-[44px] bg-[#F5B85C] hover:bg-[#E2A448] text-[#173B35] rounded-xl font-extrabold transition-all btn-tactile disabled:opacity-50 shadow-md cursor-pointer"
+                    >
+                      {loadingPlan === 'ultra' ? 'Kutilmoqda...' : "Karta orqali to'lash"}
+                    </button>
+                    {errorState?.plan === 'ultra' && (
+                      <p className="text-xs text-rose-200 bg-rose-950/60 border border-rose-400/30 rounded-lg p-2 mt-2 text-center">
+                        {errorState.message}
+                      </p>
+                    )}
+                    {paidPlan === 'ultra' && (
+                      <p className="text-xs text-emerald-200 mt-2 text-center font-bold">Faollashdi!</p>
+                    )}
+                  </div>
                 </div>
               </div>
-
-              <div>
-                <button
-                  onClick={() => handlePayment('ultra')}
-                  disabled={loadingPlan === 'ultra'}
-                  className="w-full py-3 px-4 min-h-[44px] bg-[#F5B85C] hover:bg-[#E2A448] text-[#173B35] rounded-xl font-extrabold transition-all btn-tactile disabled:opacity-50 shadow-md cursor-pointer"
-                >
-                  {loadingPlan === 'ultra' ? 'Kutilmoqda...' : 'Click orqali to\'lash'}
-                </button>
-                {errorState?.plan === 'ultra' && (
-                  <p className="text-xs text-rose-200 bg-rose-950/60 border border-rose-400/30 rounded-lg p-2 mt-2 text-center">
-                    {errorState.message}
-                  </p>
-                )}
-              </div>
-            </div>
-          </div>
+            </>
+          )}
         </div>
       </div>
     </div>

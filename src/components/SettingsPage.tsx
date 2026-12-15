@@ -32,6 +32,8 @@ import {
   Lock,
   RotateCcw,
   Puzzle,
+  Wallet,
+  RefreshCw,
 } from 'lucide-react';
 import {
   EXTRA_MODULES,
@@ -39,6 +41,16 @@ import {
   setEnabledExtraModules,
   useExtraModules,
 } from '../services/moduleVisibility';
+import {
+  adminGetManualConfig,
+  adminSaveManualConfig,
+  adminListManualOrders,
+  adminApproveManualOrder,
+  adminRejectManualOrder,
+  formatSom,
+  type ManualOrder,
+  type AdminManualConfig,
+} from '../services/manualPayment';
 
 interface SettingsPageProps {
   onOpenPricing: () => void;
@@ -46,19 +58,39 @@ interface SettingsPageProps {
   onOpenReset: () => void;
 }
 
+type SettingsSection =
+  | 'profile'
+  | 'subscription'
+  | 'modules'
+  | 'payments'
+  | 'appearance'
+  | 'telegram'
+  | 'security'
+  | 'business'
+  | 'data'
+  | 'help';
+
 export function SettingsPage({ onOpenPricing, onOpenBusinessProfile, onOpenReset }: SettingsPageProps) {
-  const { user, currentPlan, signOutUser } = useAuth();
+  const { user, currentPlan, signOutUser, isAdmin } = useAuth();
   const enabledExtra = useExtraModules();
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
-  const [activeSection, setActiveSection] = useState<
-    'profile' | 'subscription' | 'modules' | 'appearance' | 'telegram' | 'security' | 'business' | 'data' | 'help'
-  >('profile');
+  const [activeSection, setActiveSection] = useState<SettingsSection>('profile');
 
   // Telegram test state
   const [testStatus, setTestStatus] = useState<string | null>(null);
+
+  // Admin: karta orqali to'lov sozlamalari va buyurtmalar
+  const [adminConfig, setAdminConfig] = useState<AdminManualConfig | null>(null);
+  const [adminCardNumber, setAdminCardNumber] = useState('');
+  const [adminCardOwner, setAdminCardOwner] = useState('');
+  const [adminChatId, setAdminChatId] = useState('');
+  const [adminOrders, setAdminOrders] = useState<ManualOrder[]>([]);
+  const [adminLoading, setAdminLoading] = useState(false);
+  const [adminBusyId, setAdminBusyId] = useState<string | null>(null);
+  const [adminMsg, setAdminMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   useEffect(() => {
     if (!user) return;
@@ -94,6 +126,91 @@ export function SettingsPage({ onOpenPricing, onOpenBusinessProfile, onOpenReset
       : enabledExtra.filter((x) => x !== id);
     setEnabledExtraModules(next);
     await handleSaveSettings({ enabledExtraModules: next });
+  };
+
+  const loadAdminData = async () => {
+    if (!user || !isAdmin) return;
+    setAdminLoading(true);
+    try {
+      const token = await user.getIdToken(true);
+      const [cfg, orders] = await Promise.all([
+        adminGetManualConfig(token),
+        adminListManualOrders(token),
+      ]);
+      setAdminConfig(cfg);
+      setAdminCardNumber(cfg.cardNumber || '');
+      setAdminCardOwner(cfg.cardOwner || '');
+      setAdminChatId(cfg.adminTelegramChatId || cfg.detectedTelegramChatId || '');
+      setAdminOrders(orders);
+    } catch (err: any) {
+      setAdminMsg({ type: 'error', text: err?.message || "To'lov ma'lumotlarini yuklab bo'lmadi." });
+    } finally {
+      setAdminLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (activeSection === 'payments' && isAdmin) {
+      setAdminMsg(null);
+      void loadAdminData();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeSection, isAdmin]);
+
+  const handleSaveAdminConfig = async () => {
+    if (!user) return;
+    setAdminBusyId('config');
+    setAdminMsg(null);
+    try {
+      const token = await user.getIdToken(true);
+      const saved = await adminSaveManualConfig(token, {
+        cardNumber: adminCardNumber,
+        cardOwner: adminCardOwner,
+        adminTelegramChatId: adminChatId,
+      });
+      setAdminCardNumber(saved.cardNumber);
+      setAdminCardOwner(saved.cardOwner);
+      setAdminChatId(saved.adminTelegramChatId);
+      await loadAdminData();
+      setAdminMsg({ type: 'success', text: "Karta sozlamalari saqlandi. Endi foydalanuvchilar karta orqali to'lashi mumkin." });
+    } catch (err: any) {
+      setAdminMsg({ type: 'error', text: err?.message || 'Sozlamalarni saqlashda xatolik yuz berdi.' });
+    } finally {
+      setAdminBusyId(null);
+    }
+  };
+
+  const handleApproveOrder = async (orderId: string) => {
+    if (!user) return;
+    setAdminBusyId(orderId);
+    setAdminMsg(null);
+    try {
+      const token = await user.getIdToken(true);
+      await adminApproveManualOrder(token, orderId);
+      await loadAdminData();
+      setAdminMsg({ type: 'success', text: "To'lov tasdiqlandi va tarif ochildi." });
+    } catch (err: any) {
+      setAdminMsg({ type: 'error', text: err?.message || "Tasdiqlashda xatolik yuz berdi." });
+    } finally {
+      setAdminBusyId(null);
+    }
+  };
+
+  const handleRejectOrder = async (orderId: string) => {
+    if (!user) return;
+    if (!window.confirm("Bu to'lovni rad etmoqchimisiz? Tarif ochilmaydi.")) return;
+    setAdminBusyId(orderId);
+    setAdminMsg(null);
+    try {
+      const token = await user.getIdToken(true);
+      await adminRejectManualOrder(token, orderId);
+      await loadAdminData();
+      setAdminMsg({ type: 'success', text: "Buyurtma rad etildi." });
+    } catch (err: any) {
+      setAdminMsg({ type: 'error', text: err?.message || "Rad etishda xatolik yuz berdi." });
+    } finally {
+      setAdminBusyId(null);
+    }
   };
 
   const handleTestTelegram = async () => {
@@ -132,10 +249,11 @@ export function SettingsPage({ onOpenPricing, onOpenBusinessProfile, onOpenReset
     }
   };
 
-  const navItems = [
+  const navItems: Array<{ id: SettingsSection; label: string; icon: React.ComponentType<{ className?: string }> }> = [
     { id: 'profile', label: 'Profil va Biznes Hisob', icon: User },
     { id: 'subscription', label: 'Obuna va Tariflar', icon: CreditCard },
     { id: 'modules', label: "Qo'shimcha modullar", icon: Puzzle },
+    ...(isAdmin ? [{ id: 'payments' as const, label: "To'lovlar (Admin)", icon: Wallet }] : []),
     { id: 'appearance', label: 'Tashqi Ko\'rinish & Maxsuslik', icon: Palette },
     { id: 'telegram', label: 'Telegram & Bildirishnomalar', icon: Send },
     { id: 'security', label: 'Xavfsizlik va Sessiyalar', icon: ShieldCheck },
@@ -268,7 +386,7 @@ export function SettingsPage({ onOpenPricing, onOpenBusinessProfile, onOpenReset
             <div className="space-y-5">
               <div className="border-b border-[#E0ECE8] pb-3">
                 <h3 className="font-bold text-lg text-[#112521]">Obuna va Tariflar (Subscription)</h3>
-                <p className="text-xs text-gray-500">Mavjud tarifingiz va Click to'lovlari tarixi</p>
+                <p className="text-xs text-gray-500">Mavjud tarifingiz va to'lov imkoniyatlari</p>
               </div>
 
               <div className="bg-[#173B35] text-white p-5 rounded-2xl space-y-3">
@@ -374,6 +492,188 @@ export function SettingsPage({ onOpenPricing, onOpenBusinessProfile, onOpenReset
               <p className="text-[11px] text-gray-500 leading-relaxed">
                 Qo'shimcha modullar Pro va Ultra tariflarida ochiladi. Yoqilgan modullar tegishli bo'limda (Savdo & Ombor, Moliya & Jamoa, Mijozlar yoki Marketing & AI) paydo bo'ladi.
               </p>
+            </div>
+          )}
+
+          {/* SECTION 2c: Admin — karta orqali to'lovlar */}
+          {activeSection === 'payments' && isAdmin && (
+            <div className="space-y-5">
+              <div className="flex items-start justify-between gap-3 border-b border-[#E0ECE8] pb-3">
+                <div>
+                  <h3 className="font-bold text-lg text-[#112521]">Karta orqali to'lovlar (Admin)</h3>
+                  <p className="text-xs text-gray-500">
+                    Karta raqamini kiriting, cheklarni tekshiring va tarifni qo'lda oching.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => loadAdminData()}
+                  disabled={adminLoading}
+                  className="shrink-0 inline-flex items-center gap-1.5 px-3 py-2 min-h-[36px] rounded-xl border border-[#E0ECE8] text-[11px] font-bold text-[#173B35] hover:bg-[#F6F8F7] disabled:opacity-50 cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${adminLoading ? 'animate-spin' : ''}`} />
+                  <span>Yangilash</span>
+                </button>
+              </div>
+
+              {adminMsg && (
+                <div
+                  className={`p-3 rounded-xl border text-xs font-medium ${
+                    adminMsg.type === 'success'
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                      : 'bg-rose-50 border-rose-200 text-rose-800'
+                  }`}
+                >
+                  {adminMsg.text}
+                </div>
+              )}
+
+              {/* Karta sozlamalari */}
+              <div className="bg-[#F6F8F7] rounded-2xl border border-[#E0ECE8] p-4 space-y-3">
+                <p className="text-xs font-bold text-[#173B35]">To'lov kartasi sozlamalari</p>
+
+                <div>
+                  <label className="block text-xs font-semibold text-gray-600 mb-1">Karta raqami (16-19 xona)</label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={adminCardNumber}
+                    onChange={(e) => setAdminCardNumber(e.target.value)}
+                    placeholder="8600 0000 0000 0000"
+                    className="w-full px-3 py-2.5 min-h-[44px] border border-[#E0ECE8] rounded-xl font-mono text-sm bg-white"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-gray-600 mb-1">Karta egasi (F.I.Sh.)</label>
+                  <input
+                    type="text"
+                    value={adminCardOwner}
+                    onChange={(e) => setAdminCardOwner(e.target.value)}
+                    placeholder="Masalan: MOMINOV NODIRBEK"
+                    className="w-full px-3 py-2.5 min-h-[44px] border border-[#E0ECE8] rounded-xl text-sm bg-white"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-gray-600 mb-1">
+                    Chek keladigan Telegram chat ID
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={adminChatId}
+                    onChange={(e) => setAdminChatId(e.target.value)}
+                    placeholder="Masalan: 8696265020"
+                    className="w-full px-3 py-2.5 min-h-[44px] border border-[#E0ECE8] rounded-xl font-mono text-sm bg-white"
+                  />
+                  <p className="text-[11px] text-gray-500 mt-1">
+                    {adminConfig?.detectedTelegramChatId
+                      ? `Sizning ulangan Telegramingiz: ${adminConfig.detectedTelegramUsername ? '@' + adminConfig.detectedTelegramUsername + ' ' : ''}(ID: ${adminConfig.detectedTelegramChatId})`
+                      : "Telegram botni saytdan ulasangiz, chat ID avtomatik topiladi."}
+                    {adminConfig && !adminConfig.telegramBotConfigured
+                      ? " Serverda TELEGRAM_BOT_TOKEN yo'q — cheklar Telegramga yuborilmaydi, faqat shu ro'yxatda ko'rinadi."
+                      : ''}
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleSaveAdminConfig}
+                  disabled={adminBusyId === 'config'}
+                  className="w-full sm:w-auto min-h-[44px] px-4 py-2.5 bg-[#173B35] hover:bg-[#112521] text-white text-xs font-bold rounded-xl disabled:opacity-50 cursor-pointer"
+                >
+                  {adminBusyId === 'config' ? 'Saqlanmoqda...' : 'Karta sozlamalarini saqlash'}
+                </button>
+              </div>
+
+              {/* Buyurtmalar */}
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <p className="text-xs font-bold text-[#173B35]">Karta to'lovlari buyurtmalari</p>
+                  <span className="text-[11px] text-gray-500">{adminOrders.length} ta</span>
+                </div>
+
+                {adminLoading && adminOrders.length === 0 ? (
+                  <p className="text-xs text-gray-500">Yuklanmoqda...</p>
+                ) : adminOrders.length === 0 ? (
+                  <p className="text-xs text-gray-500 bg-[#F6F8F7] rounded-xl p-3">
+                    Hozircha karta orqali to'lov buyurtmalari yo'q.
+                  </p>
+                ) : (
+                  [...adminOrders]
+                    .sort((a, b) => {
+                      const rank = (s: string) => (s === 'pending_review' ? 0 : s === 'awaiting_receipt' ? 1 : s === 'paid' ? 2 : 3);
+                      const diff = rank(a.status) - rank(b.status);
+                      return diff !== 0 ? diff : String(b.createdAt).localeCompare(String(a.createdAt));
+                    })
+                    .map((order) => {
+                      const pending = order.status === 'pending_review' || order.status === 'awaiting_receipt';
+                      const statusLabel =
+                        order.status === 'pending_review'
+                          ? 'Tekshirilmoqda'
+                          : order.status === 'awaiting_receipt'
+                            ? 'Chek kutilmoqda'
+                            : order.status === 'paid'
+                              ? "To'langan"
+                              : 'Rad etilgan';
+                      const statusClass =
+                        order.status === 'pending_review'
+                          ? 'bg-amber-100 text-amber-800 border-amber-200'
+                          : order.status === 'awaiting_receipt'
+                            ? 'bg-gray-100 text-gray-700 border-gray-200'
+                            : order.status === 'paid'
+                              ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
+                              : 'bg-rose-100 text-rose-800 border-rose-200';
+                      const dateLabel = order.createdAt
+                        ? new Date(order.createdAt).toLocaleString('uz-UZ', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
+                        : '';
+                      return (
+                        <div key={order.orderId} className="bg-[#F6F8F7] border border-[#E0ECE8] rounded-xl p-3.5 space-y-2">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <p className="text-xs font-bold text-[#112521]">
+                                <span className="font-mono">#{order.code}</span> ·{' '}
+                                {order.plan === 'ultra' ? 'Ultra' : 'Pro'} ·{' '}
+                                <span className="font-mono">{formatSom(order.amount)}</span>
+                              </p>
+                              <p className="text-[11px] text-gray-600 break-all">{order.userEmail || order.userId}</p>
+                              <p className="text-[10px] text-gray-400">{dateLabel}</p>
+                            </div>
+                            <span className={`shrink-0 px-2 py-0.5 rounded-full border text-[10px] font-bold ${statusClass}`}>
+                              {statusLabel}
+                            </span>
+                          </div>
+                          {order.receiptNote && (
+                            <p className="text-[11px] text-gray-700 bg-white border border-[#E0ECE8] rounded-lg p-2 break-words">
+                              Izoh: {order.receiptNote}
+                            </p>
+                          )}
+                          {pending && (
+                            <div className="flex flex-wrap gap-2">
+                              <button
+                                type="button"
+                                onClick={() => handleApproveOrder(order.orderId)}
+                                disabled={adminBusyId === order.orderId}
+                                className="flex-1 sm:flex-none min-h-[40px] px-3.5 py-2 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold rounded-xl disabled:opacity-50 cursor-pointer"
+                              >
+                                {adminBusyId === order.orderId ? '...' : "Tasdiqlash va tarifni ochish"}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleRejectOrder(order.orderId)}
+                                disabled={adminBusyId === order.orderId}
+                                className="min-h-[40px] px-3.5 py-2 border border-rose-300 text-rose-700 text-xs font-bold rounded-xl hover:bg-rose-50 disabled:opacity-50 cursor-pointer"
+                              >
+                                Rad etish
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })
+                )}
+              </div>
             </div>
           )}
 

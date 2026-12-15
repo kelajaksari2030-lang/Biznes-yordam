@@ -28,6 +28,19 @@ import {
   PROJECT_ID,
   adminDb,
 } from './firebaseAdmin.js';
+import {
+  ManualPaymentError,
+  createManualOrder,
+  getManualPaymentConfig,
+  saveManualPaymentConfig,
+  detectAdminTelegramChat,
+  getManualOrderForUser,
+  submitManualReceipt,
+  listManualOrders,
+  approveManualOrder,
+  rejectManualOrder,
+  formatCardNumber,
+} from './manualPaymentService.js';
 import { isTelegramReportConfigured, startTelegramScheduler } from './telegramScheduler.js';
 import {
   GEMINI_MODEL,
@@ -153,7 +166,22 @@ export function createApp(deps?: AppDependencies) {
       allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With'],
     })
   );
-  app.use(express.json({ limit: '1mb' }));
+  app.use(express.json({ limit: '6mb' }));
+
+  const requireAdminClaim = (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    if (req.user?.admin !== true) {
+      return res.status(403).json({ success: false, error: 'forbidden', message: 'Admin huquqi talab etiladi.' });
+    }
+    return next();
+  };
+
+  const sendManualError = (res: Response, err: any) => {
+    if (err instanceof ManualPaymentError) {
+      return res.status(err.statusCode).json({ success: false, error: err.code, message: err.message });
+    }
+    console.error('[ManualPayment] error:', err?.message || err);
+    return res.status(500).json({ success: false, error: 'internal', message: "Serverda xatolik yuz berdi." });
+  };
 
   app.get('/health', (_req: Request, res: Response) => {
     res.status(200).json({
@@ -230,6 +258,154 @@ export function createApp(deps?: AppDependencies) {
       res.json({ success: true, status: data.status, plan: data.plan });
     } catch {
       res.status(500).json({ success: false, error: 'internal' });
+    }
+  });
+
+  /**
+   * Karta orqali qo'lda to'lov API
+   */
+  app.get('/api/payment/manual/config', authGuard, async (_req: AuthenticatedRequest, res: Response) => {
+    try {
+      const config = await getManualPaymentConfig();
+      res.json({
+        success: true,
+        cardNumber: formatCardNumber(config.cardNumber),
+        cardOwner: config.cardOwner,
+        configured: Boolean(config.cardNumber),
+        telegramBotUsername: 'Bestouzbbot',
+      });
+    } catch (err) {
+      return sendManualError(res, err);
+    }
+  });
+
+  app.post('/api/payment/manual/create-order', authGuard, async (req: AuthenticatedRequest, res: Response) => {
+    const userId = req.user?.uid;
+    if (!userId) return res.status(401).json({ success: false, error: 'unauthenticated' });
+    const { plan } = req.body || {};
+    if (plan !== 'pro' && plan !== 'ultra') {
+      return res.status(400).json({ success: false, error: 'invalid_plan', message: "Noto'g'ri tarif tanlandi." });
+    }
+    try {
+      const order = await createManualOrder(userId, req.user?.email || null, plan);
+      res.json({
+        success: true,
+        orderId: order.orderId,
+        code: order.code,
+        amount: order.amount,
+        plan: order.plan,
+        cardNumber: formatCardNumber(order.cardNumber),
+        cardOwner: order.cardOwner,
+      });
+    } catch (err) {
+      return sendManualError(res, err);
+    }
+  });
+
+  app.post('/api/payment/manual/receipt', authGuard, async (req: AuthenticatedRequest, res: Response) => {
+    const userId = req.user?.uid;
+    if (!userId) return res.status(401).json({ success: false, error: 'unauthenticated' });
+    const { orderId, note, screenshotDataUrl } = req.body || {};
+    if (!orderId || typeof orderId !== 'string') {
+      return res.status(400).json({ success: false, error: 'invalid_order', message: 'Buyurtma ID kerak.' });
+    }
+    try {
+      const result = await submitManualReceipt({
+        orderId,
+        userId,
+        note: typeof note === 'string' ? note : '',
+        screenshotDataUrl: typeof screenshotDataUrl === 'string' ? screenshotDataUrl : undefined,
+      });
+      res.json({
+        success: true,
+        status: result.status,
+        telegramSent: result.telegramSent,
+        code: result.code,
+      });
+    } catch (err) {
+      return sendManualError(res, err);
+    }
+  });
+
+  app.get('/api/payment/manual/status/:orderId', authGuard, async (req: AuthenticatedRequest, res: Response) => {
+    const userId = req.user?.uid;
+    if (!userId) return res.status(401).json({ success: false, error: 'unauthenticated' });
+    try {
+      const order = await getManualOrderForUser(req.params.orderId, userId);
+      if (!order) return res.status(404).json({ success: false, error: 'not_found' });
+      res.json({ success: true, status: order.status, plan: order.plan, code: order.code });
+    } catch (err) {
+      return sendManualError(res, err);
+    }
+  });
+
+  /**
+   * Admin: karta to'lovi sozlamalari va buyurtmalarni tasdiqlash
+   */
+  app.get('/api/admin/payment/manual/config', authGuard, requireAdminClaim, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const config = await getManualPaymentConfig();
+      const detected = await detectAdminTelegramChat(req.user!.uid);
+      res.json({
+        success: true,
+        cardNumber: formatCardNumber(config.cardNumber),
+        cardOwner: config.cardOwner,
+        adminTelegramChatId: config.adminTelegramChatId,
+        detectedTelegramChatId: detected?.chatId || '',
+        detectedTelegramUsername: detected?.username || '',
+        telegramBotConfigured: Boolean((process.env.TELEGRAM_BOT_TOKEN || '').trim()),
+      });
+    } catch (err) {
+      return sendManualError(res, err);
+    }
+  });
+
+  app.post('/api/admin/payment/manual/config', authGuard, requireAdminClaim, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const { cardNumber, cardOwner, adminTelegramChatId } = req.body || {};
+      const saved = await saveManualPaymentConfig(
+        {
+          cardNumber: typeof cardNumber === 'string' ? cardNumber : '',
+          cardOwner: typeof cardOwner === 'string' ? cardOwner : '',
+          adminTelegramChatId: typeof adminTelegramChatId === 'string' ? adminTelegramChatId : '',
+        },
+        req.user!.uid
+      );
+      res.json({
+        success: true,
+        cardNumber: formatCardNumber(saved.cardNumber),
+        cardOwner: saved.cardOwner,
+        adminTelegramChatId: saved.adminTelegramChatId,
+      });
+    } catch (err) {
+      return sendManualError(res, err);
+    }
+  });
+
+  app.get('/api/admin/payment/manual/orders', authGuard, requireAdminClaim, async (_req: AuthenticatedRequest, res: Response) => {
+    try {
+      const orders = await listManualOrders();
+      res.json({ success: true, orders });
+    } catch (err) {
+      return sendManualError(res, err);
+    }
+  });
+
+  app.post('/api/admin/payment/manual/orders/:orderId/approve', authGuard, requireAdminClaim, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const result = await approveManualOrder(req.params.orderId, req.user!.uid);
+      res.json({ success: true, ...result });
+    } catch (err) {
+      return sendManualError(res, err);
+    }
+  });
+
+  app.post('/api/admin/payment/manual/orders/:orderId/reject', authGuard, requireAdminClaim, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const result = await rejectManualOrder(req.params.orderId, req.user!.uid, (req.body || {}).reason);
+      res.json({ success: true, ...result });
+    } catch (err) {
+      return sendManualError(res, err);
     }
   });
 
