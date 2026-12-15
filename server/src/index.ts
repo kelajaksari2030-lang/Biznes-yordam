@@ -28,6 +28,7 @@ import {
   PROJECT_ID,
   adminDb,
 } from './firebaseAdmin.js';
+import { isTelegramReportConfigured, startTelegramScheduler } from './telegramScheduler.js';
 import {
   GEMINI_MODEL,
   resolveGeminiModels,
@@ -158,6 +159,7 @@ export function createApp(deps?: AppDependencies) {
     res.status(200).json({
       status: 'ok',
       geminiConfigured: isGeminiConfigured(deps?.geminiOptions?.apiKey),
+      telegramReportsConfigured: isTelegramReportConfigured(),
     });
   });
 
@@ -442,5 +444,6 @@ if (isDirectEntryInvocation()) {
     console.log(
       `[BiznesYordam Backend] Gemini Model: ${GEMINI_MODEL} (${isGeminiConfigured() ? 'API key present' : 'GEMINI_API_KEY missing'})`
     );
+    startTelegramScheduler();
   });
 }

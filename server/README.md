@@ -58,6 +58,8 @@ Xuddi shu sahifada yoki ochilgan xizmatning **Environment** bo'limida quyidagi o
 | `FIREBASE_PROJECT_ID` | `gen-lang-client-0498548617` | Ha |
 | `FIRESTORE_DATABASE_ID` | `ai-studio-biznesyordam-e0d6389f-9af4-4469-a3e0-1826035a54fd` | Ha |
 | `FIREBASE_SERVICE_ACCOUNT_KEY` | 1-qadamda yuklab olingan `.json` fayl ichidagi barcha matn | **Ha (A varianti)** |
+| `TELEGRAM_BOT_TOKEN` | @BotFather bergan token. Qo'yilsa, har kuni 21:00 da (Toshkent) ulangan foydalanuvchilarga kunlik hisobot va ombor ogohlantirishi avtomatik yuboriladi | Yo'q (avtomatik hisobot uchun kerak) |
+| `TELEGRAM_REPORT_TIME` | Kunlik hisobot vaqti, standart `21:00` (Toshkent vaqti) | Yo'q |
 
 *(Agar telefoningizda butun JSON ni nusxalash qiyin bo'lsa, JSON ichidagi `client_email` ni `FIREBASE_CLIENT_EMAIL`, va `private_key` ni `FIREBASE_PRIVATE_KEY` o'zgaruvchilariga alohida ham kiritishingiz mumkin).*
 
