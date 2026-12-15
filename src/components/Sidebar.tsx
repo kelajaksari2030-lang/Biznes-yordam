@@ -1,35 +1,22 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { 
   Home, 
-  FileText, 
-  Calculator, 
-  MessageSquare, 
   Layers, 
   Sparkles, 
-  FlaskConical, 
   Compass, 
   PanelLeftClose, 
   PanelLeft, 
   User as UserIcon,
-  ChevronRight,
-  TrendingUp,
-  Package,
-  Share2,
   Users,
   ShoppingBag,
   ReceiptText,
-  Truck,
-  Gift,
-  GitFork,
-  Barcode,
   Settings,
   LogOut,
   ChevronsUpDown,
-  ShieldCheck
+  RotateCcw
 } from 'lucide-react';
 import { ToolType } from '../types';
 import { useAuth } from '../context/AuthContext';
-import { canAccessBusinessForecast } from '../config/plans';
 import { getUserInitials } from '../utils/userInitials';
 
 interface SidebarProps {
@@ -39,6 +26,7 @@ interface SidebarProps {
   onOpenPricing: () => void;
   isCollapsed: boolean;
   setIsCollapsed: (collapsed: boolean) => void;
+  onOpenReset: () => void;
 }
 
 interface NavItem {
@@ -48,6 +36,8 @@ interface NavItem {
   description: string;
   icon: React.ComponentType<{ className?: string }>;
   isNew?: boolean;
+  /** Connected modules opened inside this hub (one button → many linked tools) */
+  tabs?: ToolType[];
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -57,6 +47,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onOpenPricing,
   isCollapsed,
   setIsCollapsed,
+  onOpenReset,
 }) => {
   const { user, currentPlan, dailyUsage, signOutUser } = useAuth();
   const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
@@ -104,7 +95,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           id: 'home',
           label: "Bosh sahifa",
           shortLabel: "Asosiy",
-          description: "Umumiy ko'rinish va barcha asboblar",
+          description: "Umumiy ko'rinish va asosiy ko'rsatkichlar",
           icon: Home,
         },
         {
@@ -118,138 +109,40 @@ export const Sidebar: React.FC<SidebarProps> = ({
       ],
     },
     {
-      groupTitle: "MARKETING & REKLAMA",
+      groupTitle: "ISH MARKAZLARI",
       items: [
-        {
-          id: 'ad-lab',
-          label: "Reklama laboratoriyasi",
-          shortLabel: "Lab",
-          description: "3 ta strategiyani taqqoslash va A/B test",
-          icon: FlaskConical,
-          isNew: true,
-        },
-        {
-          id: 'ad-generator',
-          label: "Reklama matnlari",
-          shortLabel: "Reklama",
-          description: "Telegram va Instagram uchun sotuvchi postlar",
-          icon: FileText,
-        },
-        {
-          id: 'business-diagnostics',
-          label: "AI Diagnostika",
-          shortLabel: "Audit",
-          description: "6 bosqichli biznes auditi va 7 kunlik reja",
-          icon: Sparkles,
-        },
-      ],
-    },
-    {
-      groupTitle: "MOLIYA & MULOQOT",
-      items: [
-        {
-          id: 'profit-calculator',
-          label: "Foyda kalkulyatori",
-          shortLabel: "Hisob",
-          description: "Tannarx, marja va sof foydani aniq hisoblash",
-          icon: Calculator,
-        },
-        {
-          id: 'reply-templates',
-          label: "Mijozlarga javoblar",
-          shortLabel: "Javoblar",
-          description: "Narx, mahsulot va yetkazish shablonlari",
-          icon: MessageSquare,
-        },
-      ],
-    },
-    {
-      groupTitle: "BOSHQARUV & SAVDO",
-      items: [
-        {
-          id: 'crm',
-          label: "Mijozlar bazasi (CRM)",
-          shortLabel: "CRM",
-          description: "Mijozlar bilan aloqa va buyurtma holatlari",
-          icon: Users,
-          isNew: true,
-        },
-        {
-          id: 'inventory',
-          label: "Mahsulotlar ombori",
-          shortLabel: "Ombor",
-          description: "Tannarx, qoldiq va kam qolgan tovarlar nazorati",
-          icon: Package,
-          isNew: true,
-        },
         {
           id: 'orders',
-          label: "Savdo buyurtmalari",
-          shortLabel: "Buyurtmalar",
-          description: "Mijozlar buyurtmalari, holatlar va savdo hisobi",
+          label: "Savdo & Ombor",
+          shortLabel: "Savdo",
+          description: "Ombor, buyurtmalar, xaridlar, filiallar va shtrix-kod — bitta markazda",
           icon: ShoppingBag,
-          isNew: true,
+          tabs: ['inventory', 'orders', 'suppliers', 'barcode-print', 'multi-branch'],
         },
         {
           id: 'finance',
-          label: "Moliya & Xarajatlar",
+          label: "Moliya & Jamoa",
           shortLabel: "Moliya",
-          description: "Kassa tushumi, xarajatlar va taxminiy sof foyda",
+          description: "Kassa, foyda hisobi, xodimlar va keshbek — bir joyda ulangan",
           icon: ReceiptText,
-          isNew: true,
+          tabs: ['finance', 'profit-calculator', 'staff', 'loyalty'],
         },
         {
-          id: 'suppliers',
-          label: "Ta'minotchilar & Xaridlar",
-          shortLabel: "Xarid",
-          description: "Xarid buyurtmalari, ta'minotchilar va qoldiqlar",
-          icon: Truck,
-          isNew: true,
-        },
-        {
-          id: 'staff',
-          label: "Xodimlar & Smenalar",
-          shortLabel: "Xodimlar",
-          description: "Smena Z-report, rollar va sotuv komissiyasi",
+          id: 'crm',
+          label: "Mijozlar",
+          shortLabel: "Mijozlar",
+          description: "CRM bazasi va mijozlarga tayyor javoblar",
           icon: Users,
-          isNew: true,
+          tabs: ['crm', 'reply-templates'],
         },
         {
-          id: 'loyalty',
-          label: "Sadoqat & Keshbek",
-          shortLabel: "Keshbek",
-          description: "Keshbek ballari va mijozlar darajalari",
-          icon: Gift,
-          isNew: true,
+          id: 'ad-lab',
+          label: "Marketing & AI",
+          shortLabel: "AI",
+          description: "Reklama, diagnostika va prognoz — AI yordamchilar to'plami",
+          icon: Sparkles,
+          tabs: ['ad-lab', 'ad-generator', 'business-diagnostics', 'business-forecast'],
         },
-        {
-          id: 'multi-branch',
-          label: "Filiallar & Omborlar",
-          shortLabel: "Filiallar",
-          description: "Filiallar va omborlararo transferlar",
-          icon: GitFork,
-          isNew: true,
-        },
-        {
-          id: 'barcode-print',
-          label: "Shtrix-kod & Print",
-          shortLabel: "Shtrix",
-          description: "EAN-13 generatsiyasi va termoprinter",
-          icon: Barcode,
-          isNew: true,
-        },
-        ...(canAccessBusinessForecast(currentPlan?.id)
-          ? [
-              {
-                id: 'business-forecast' as ToolType,
-                label: "Aqlli biznes prognozi",
-                shortLabel: "Prognoz",
-                description: "Ultra: Tushum, talab va kassa oqimi prognozi",
-                icon: TrendingUp,
-                isNew: true,
-              },
-            ]
-          : []),
       ],
     },
   ];
@@ -311,7 +204,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
               {group.items.map((item) => {
                 const Icon = item.icon;
-                const isActive = activeTab === item.id;
+                const isActive = activeTab === item.id || Boolean(item.tabs?.includes(activeTab));
 
                 return (
                   <button
@@ -352,6 +245,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             </span>
                           )}
                         </div>
+                        {item.tabs && (
+                          <span
+                            className={`text-[10px] truncate block leading-tight mt-0.5 ${
+                              isActive ? 'text-white/70' : 'text-[#173B35]/55'
+                            }`}
+                          >
+                            {item.tabs.length} ta ulangan modul
+                          </span>
+                        )}
                       </div>
                     )}
 
@@ -479,6 +381,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
               >
                 <Layers className="w-4 h-4 text-[#173B35] shrink-0" />
                 <span className="flex-1 truncate">Tariflar & Kvota</span>
+              </button>
+
+              {/* Boshdan boshlash (xotirani tozalash) */}
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setIsProfileMenuOpen(false);
+                  onOpenReset();
+                }}
+                className="w-full flex items-center gap-2.5 px-3 py-2 text-xs font-medium text-[#B45309] hover:text-[#92400E] hover:bg-amber-50 rounded-xl transition-colors btn-tactile text-left cursor-pointer"
+              >
+                <RotateCcw className="w-4 h-4 shrink-0" />
+                <span className="flex-1 truncate">Boshdan boshlash</span>
               </button>
 
               <div className="my-1 border-t border-[#E0ECE8]" />

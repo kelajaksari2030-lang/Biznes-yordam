@@ -24,11 +24,11 @@ import {
   Barcode,
   Settings,
   LogOut,
-  ChevronsUpDown
+  ChevronsUpDown,
+  RotateCcw
 } from 'lucide-react';
 import { ToolType } from '../types';
 import { useAuth } from '../context/AuthContext';
-import { canAccessBusinessForecast } from '../config/plans';
 import { getUserInitials } from '../utils/userInitials';
 
 interface TopHeaderProps {
@@ -38,6 +38,7 @@ interface TopHeaderProps {
   onOpenPricing: () => void;
   isSidebarCollapsed: boolean;
   onToggleSidebar: () => void;
+  onOpenReset: () => void;
 }
 
 export const TopHeader: React.FC<TopHeaderProps> = ({
@@ -47,6 +48,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   onOpenPricing,
   isSidebarCollapsed,
   onToggleSidebar,
+  onOpenReset,
 }) => {
   const { user, currentPlan, dailyUsage, signOutUser } = useAuth();
   const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
@@ -206,24 +208,37 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   const navItems = [
     { id: 'home' as ToolType, label: "Bosh sahifa", icon: Home },
     { id: 'today-navigator' as ToolType, label: "Bugun nima qilay?", icon: Compass, isNew: true },
-    { id: 'ad-lab' as ToolType, label: "Reklama laboratoriyasi", icon: FlaskConical, isNew: true },
-    { id: 'ad-generator' as ToolType, label: "Reklama matnlari", icon: FileText },
-    { id: 'profit-calculator' as ToolType, label: "Foyda kalkulyatori", icon: Calculator },
-    { id: 'reply-templates' as ToolType, label: "Mijozlarga javoblar", icon: MessageSquare },
-    { id: 'business-diagnostics' as ToolType, label: "AI Biznes Diagnostikasi", icon: Sparkles },
-    { id: 'crm' as ToolType, label: "Mijozlar bazasi (CRM)", icon: Users, isNew: true },
-    { id: 'inventory' as ToolType, label: "Mahsulotlar ombori", icon: Package, isNew: true },
-    { id: 'orders' as ToolType, label: "Savdo buyurtmalari", icon: ShoppingBag, isNew: true },
-    { id: 'finance' as ToolType, label: "Moliya & Xarajatlar", icon: ReceiptText, isNew: true },
-    { id: 'suppliers' as ToolType, label: "Ta'minotchilar & Xaridlar", icon: Truck, isNew: true },
-    { id: 'staff' as ToolType, label: "Xodimlar & Smenalar", icon: Users, isNew: true },
-    { id: 'loyalty' as ToolType, label: "Sadoqat & Keshbek", icon: Gift, isNew: true },
-    { id: 'multi-branch' as ToolType, label: "Filiallar & Omborlar", icon: GitFork, isNew: true },
-    { id: 'barcode-print' as ToolType, label: "Shtrix-kod & Print", icon: Barcode, isNew: true },
-    ...(canAccessBusinessForecast(currentPlan?.id)
-      ? [{ id: 'business-forecast' as ToolType, label: "Aqlli biznes prognozi", icon: TrendingUp, isNew: true }]
-      : []),
-  ];
+    {
+      id: 'orders' as ToolType,
+      label: "Savdo & Ombor",
+      icon: ShoppingBag,
+      tabs: ['inventory', 'orders', 'suppliers', 'barcode-print', 'multi-branch'],
+    },
+    {
+      id: 'finance' as ToolType,
+      label: "Moliya & Jamoa",
+      icon: ReceiptText,
+      tabs: ['finance', 'profit-calculator', 'staff', 'loyalty'],
+    },
+    {
+      id: 'crm' as ToolType,
+      label: "Mijozlar",
+      icon: Users,
+      tabs: ['crm', 'reply-templates'],
+    },
+    {
+      id: 'ad-lab' as ToolType,
+      label: "Marketing & AI",
+      icon: Sparkles,
+      tabs: ['ad-lab', 'ad-generator', 'business-diagnostics', 'business-forecast'],
+    },
+  ] as {
+    id: ToolType;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+    isNew?: boolean;
+    tabs?: ToolType[];
+  }[];
 
   return (
     <>
@@ -398,12 +413,12 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             {/* Drawer Nav Items List */}
             <nav className="flex-1 overflow-y-auto p-4 space-y-1.5 no-scrollbar">
               <span className="px-3 pb-1 text-[10px] font-bold tracking-wider text-[#2A5C52] uppercase block">
-                Barcha xizmatlar
+                Asosiy bo'limlar
               </span>
 
               {navItems.map((item) => {
                 const Icon = item.icon;
-                const isActive = activeTab === item.id;
+                const isActive = activeTab === item.id || Boolean(item.tabs?.includes(activeTab));
 
                 return (
                   <button
@@ -560,6 +575,21 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                     >
                       <Layers className="w-4 h-4 text-[#173B35] shrink-0" />
                       <span className="flex-1 truncate">Tariflar & Kvota</span>
+                    </button>
+
+                    {/* Boshdan boshlash (xotirani tozalash) */}
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setIsMobileProfileMenuOpen(false);
+                        setIsMobileDrawerOpen(false);
+                        onOpenReset();
+                      }}
+                      className="w-full flex items-center gap-2.5 px-3 py-2.5 text-xs font-medium text-[#B45309] hover:text-[#92400E] hover:bg-amber-50 rounded-xl transition-colors btn-tactile text-left cursor-pointer"
+                    >
+                      <RotateCcw className="w-4 h-4 shrink-0" />
+                      <span className="flex-1 truncate">Boshdan boshlash</span>
                     </button>
 
                     <div className="my-1 border-t border-[#E0ECE8]" />

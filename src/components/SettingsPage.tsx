@@ -30,14 +30,16 @@ import {
   ChevronRight,
   FileText,
   Lock,
+  RotateCcw,
 } from 'lucide-react';
 
 interface SettingsPageProps {
   onOpenPricing: () => void;
   onOpenBusinessProfile: () => void;
+  onOpenReset: () => void;
 }
 
-export function SettingsPage({ onOpenPricing, onOpenBusinessProfile }: SettingsPageProps) {
+export function SettingsPage({ onOpenPricing, onOpenBusinessProfile, onOpenReset }: SettingsPageProps) {
   const { user, currentPlan, signOutUser } = useAuth();
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [loading, setLoading] = useState(true);
@@ -482,6 +484,30 @@ export function SettingsPage({ onOpenPricing, onOpenBusinessProfile }: SettingsP
                 >
                   <Download className="w-4 h-4" />
                   <span>Barcha Ma'lumotlarni Yuklab Olish (JSON Export)</span>
+                </button>
+              </div>
+
+              {/* Danger zone: reset system memory */}
+              <div className="mt-5 p-4 rounded-2xl border border-red-200 bg-red-50/60 space-y-3">
+                <div className="flex items-start gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-red-100 text-red-700 flex items-center justify-center shrink-0">
+                    <RotateCcw className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h4 className="text-sm font-bold text-red-900">Tizimni boshdan boshlash</h4>
+                    <p className="text-[11px] text-red-800/80 leading-relaxed mt-0.5">
+                      Xato kiritilgan ma'lumotlarni tozalab, tizimni noldan boshlash. Tovarlar, buyurtmalar, mijozlar,
+                      moliya yozuvlari va qurilmadagi xotira (kesh, qoralama, tarix) butunlay o'chadi.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={onOpenReset}
+                  className="w-full sm:w-auto min-h-[44px] px-4 py-2.5 bg-red-600 hover:bg-red-700 text-white text-xs font-bold rounded-xl transition flex items-center justify-center gap-2"
+                >
+                  <RotateCcw className="w-4 h-4" />
+                  <span>Boshdan boshlash (hammasini tozalash)</span>
                 </button>
               </div>
             </div>

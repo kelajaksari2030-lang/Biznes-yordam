@@ -39,6 +39,9 @@ import { LoyaltyModule } from './components/LoyaltyModule';
 import { MultiBranchModule } from './components/MultiBranchModule';
 import { BarcodePrinterModule } from './components/BarcodePrinterModule';
 import { SettingsPage } from './components/SettingsPage';
+import { BestoLoader } from './components/BestoLoader';
+import { SystemResetModal } from './components/SystemResetModal';
+import { WorkspaceHubBar } from './components/WorkspaceHubBar';
 import { useScrollReveal } from './hooks/useScrollReveal';
 
 const VALID_TABS: ToolType[] = [
@@ -80,6 +83,7 @@ function AppContent() {
   const [isAccountOpen, setIsAccountOpen] = useState(false);
   const [isPricingOpen, setIsPricingOpen] = useState(false);
   const [isBusinessProfileOpen, setIsBusinessProfileOpen] = useState(false);
+  const [isResetOpen, setIsResetOpen] = useState(false);
 
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(() => {
     try {
@@ -115,29 +119,16 @@ function AppContent() {
     return () => window.removeEventListener('hashchange', handleHashChange);
   }, []);
 
-  // Lightweight loading indicator when checking auth state
+  // Premium loading screen when checking auth state
   if (loading) {
-    return (
-      <div className="min-h-screen bg-[#F6F8F7] flex flex-col items-center justify-center space-y-4">
-        <div className="h-12 px-5 rounded-2xl bg-[#173B35] border border-[#112521] text-[#F5B85C] font-extrabold text-xl flex items-center justify-center animate-pulse tracking-wider">
-          BESTO
-        </div>
-        <div className="text-xs font-semibold text-[#173B35] tracking-wide">
-          BESTO yuklanmoqda...
-        </div>
-      </div>
-    );
+    return <BestoLoader variant="light" message="BESTO yuklanmoqda..." />;
   }
 
   // Public marketing website for visitors; authenticated workspace once signed in
   if (!user) {
     return (
       <Suspense
-        fallback={
-          <div className="min-h-screen bg-[#0B1815] flex items-center justify-center text-[#D7F0E5] text-sm font-semibold">
-            BESTO yuklanmoqda...
-          </div>
-        }
+        fallback={<BestoLoader variant="dark" message="BESTO yuklanmoqda..." />}
       >
         <PublicLandingPage />
       </Suspense>
@@ -156,6 +147,7 @@ function AppContent() {
         onOpenPricing={() => setIsPricingOpen(true)}
         isCollapsed={isSidebarCollapsed}
         setIsCollapsed={handleToggleSidebar}
+        onOpenReset={() => setIsResetOpen(true)}
       />
 
       {/* 2. Main Content Area & Top Header */}
@@ -167,9 +159,11 @@ function AppContent() {
           onOpenPricing={() => setIsPricingOpen(true)}
           isSidebarCollapsed={isSidebarCollapsed}
           onToggleSidebar={() => handleToggleSidebar(!isSidebarCollapsed)}
+          onOpenReset={() => setIsResetOpen(true)}
         />
 
         <main className="flex-1 px-3.5 sm:px-6 lg:px-8 py-4 sm:py-8 max-w-7xl w-full mx-auto">
+          <WorkspaceHubBar activeTab={activeTab} setActiveTab={handleTabChange} />
           {activeTab === 'home' && (
             <HomeDashboard 
               setActiveTab={handleTabChange} 
@@ -197,6 +191,7 @@ function AppContent() {
             <SettingsPage
               onOpenPricing={() => setIsPricingOpen(true)}
               onOpenBusinessProfile={() => setIsBusinessProfileOpen(true)}
+              onOpenReset={() => setIsResetOpen(true)}
             />
           )}
           {activeTab === 'business-forecast' && (
@@ -228,6 +223,13 @@ function AppContent() {
       <BusinessProfileModal
         isOpen={isBusinessProfileOpen}
         onClose={() => setIsBusinessProfileOpen(false)}
+      />
+
+      {/* System memory reset (start from scratch) modal */}
+      <SystemResetModal
+        isOpen={isResetOpen}
+        onClose={() => setIsResetOpen(false)}
+        userId={user?.uid || ''}
       />
     </div>
   );
