@@ -30,6 +30,7 @@ import {
 } from './firebaseAdmin.js';
 import {
   GEMINI_MODEL,
+  resolveGeminiModels,
   GeminiCallOptions,
   GeminiServiceError,
   generateAdLabWithGemini,
@@ -172,6 +173,7 @@ export function createApp(deps?: AppDependencies) {
             <li>Loyiha: <code>${PROJECT_ID}</code></li>
             <li>Ma'lumotlar bazasi: <code>${NAMED_DATABASE_ID}</code></li>
             <li>AI Model: <code>${GEMINI_MODEL}</code> (${isGeminiConfigured(deps?.geminiOptions?.apiKey) ? 'Configured' : 'GEMINI_API_KEY not configured'})</li>
+            <li>AI Model zanjiri: <code>${resolveGeminiModels().join(' → ')}</code></li>
             <li>AI Endpointlar: <code>/api/generate-ad</code>, <code>/api/ai/ad-lab</code>, <code>/api/ai/customer-replies</code>, <code>/api/ai/business-diagnostics</code>, <code>/api/ai/today-navigator</code></li>
           </ul>
         </body>

@@ -10,6 +10,28 @@ import { AdFormData } from './adGenerator.js';
 
 export const GEMINI_MODEL = 'gemini-4-hydrogen' as const;
 export const DEFAULT_GEMINI_TIMEOUT_MS = 25000;
+export const DEFAULT_GEMINI_FALLBACK_MODELS = [
+  'gemini-4-neon',
+  'gemini-3.8-flash',
+  'gemini-3.1-flash-lite',
+] as const;
+
+/**
+ * Model chain: env GEMINI_MODEL (or default), then GEMINI_FALLBACK_MODELS
+ * (comma-separated) or the built-in fallback list. If one model is overloaded
+ * (503), the next one is tried.
+ */
+export function resolveGeminiModels(): string[] {
+  const primary = (process.env.GEMINI_MODEL || '').trim() || GEMINI_MODEL;
+  const rawFallbacks = process.env.GEMINI_FALLBACK_MODELS;
+  const fallbacks = (rawFallbacks !== undefined
+    ? rawFallbacks.split(',')
+    : DEFAULT_GEMINI_FALLBACK_MODELS
+  )
+    .map((m) => m.trim())
+    .filter((m) => m.length > 0);
+  return Array.from(new Set([primary, ...fallbacks]));
+}
 
 export type GeminiErrorCode =
   | 'invalid_argument'
@@ -351,67 +373,82 @@ export async function callGeminiStructuredJson<T>(params: {
   const startedAt = Date.now();
 
   let rawText = '';
-  let lastError: any;
-  const maxAttempts = 3;
+  const models = resolveGeminiModels();
+  let lastErr: any;
+  let lastTransient = false;
+  let succeeded = false;
+  let timedOut = false;
 
-  for (let attempt = 0; attempt < maxAttempts; attempt++) {
-    const elapsed = Date.now() - startedAt;
-    const remainingMs = timeoutMs - elapsed;
-    if (remainingMs <= 50) {
-      throw new GeminiServiceError(
-        'gemini_timeout',
-        "Gemini AI javob berish vaqti tugadi. Iltimos, qayta urinib ko'ring.",
-        504
-      );
-    }
-
-    try {
-      rawText = await runWithTimeout(
-        client.generateJson({
-          model: GEMINI_MODEL,
-          systemInstruction,
-          prompt,
-          responseSchema,
-        }),
-        remainingMs
-      );
-      lastError = null;
-      break;
-    } catch (err: any) {
-      lastError = err;
-      if (err instanceof GeminiServiceError) {
-        throw err;
+  modelLoop: for (const model of models) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const elapsed = Date.now() - startedAt;
+      const remainingMs = timeoutMs - elapsed;
+      if (remainingMs <= 50) {
+        timedOut = true;
+        break modelLoop;
       }
-      const transient = isTransientError(err);
-      if (attempt < maxAttempts - 1 && transient) {
+
+      try {
+        rawText = await runWithTimeout(
+          client.generateJson({
+            model,
+            systemInstruction,
+            prompt,
+            responseSchema,
+          }),
+          remainingMs
+        );
+        succeeded = true;
+        break modelLoop;
+      } catch (err: any) {
+        if (err instanceof GeminiServiceError) {
+          throw err;
+        }
+        lastErr = err;
+        const transient = isTransientError(err);
+        lastTransient = transient;
+        console.error(
+          '[gemini] upstream error',
+          model,
+          err?.status || err?.statusCode || err?.code || 'unknown',
+          typeof err?.message === 'string' ? err.message.slice(0, 300) : 'unknown'
+        );
+        if (!transient) {
+          throw new GeminiServiceError(
+            'gemini_upstream_error',
+            "Gemini AI xizmati bilan ishlashda xatolik yuz berdi. Keyinroq qayta urinib ko'ring.",
+            502
+          );
+        }
         const delayMs = retryDelayMs * Math.pow(2, attempt);
         if (timeoutMs - (Date.now() - startedAt) > delayMs + 200) {
           await new Promise((resolve) => setTimeout(resolve, delayMs));
-          continue;
         }
       }
-      console.error(
-        '[gemini] upstream error',
-        err?.status || err?.statusCode || err?.code || 'unknown',
-        typeof err?.message === 'string' ? err.message.slice(0, 500) : 'unknown'
-      );
-      if (transient) {
-        throw new GeminiServiceError(
-          'gemini_upstream_error',
-          "Gemini AI xizmati hozir band. Iltimos, biroz kutib, qayta urinib ko'ring.",
-          503
-        );
-      }
-      throw new GeminiServiceError(
-        'gemini_upstream_error',
-        "Gemini AI xizmati bilan ishlashda xatolik yuz berdi. Keyinroq qayta urinib ko'ring.",
-        502
-      );
     }
   }
 
-  if (lastError) {
-    throw lastError;
+  if (timedOut) {
+    throw new GeminiServiceError(
+      'gemini_timeout',
+      "Gemini AI javob berish vaqti tugadi. Iltimos, qayta urinib ko'ring.",
+      504
+    );
+  }
+
+  if (!succeeded && lastErr) {
+    if (lastTransient) {
+      throw new GeminiServiceError(
+        'gemini_upstream_error',
+        "Gemini AI xizmati hozir band. Iltimos, biroz kutib, qayta urinib ko'ring.",
+        503
+      );
+    }
+    throw new GeminiServiceError(
+      'gemini_upstream_error',
+      "Gemini AI xizmati bilan ishlashda xatolik yuz berdi. Keyinroq qayta urinib ko'ring.",
+      502
+    );
   }
 
   if (!rawText || typeof rawText !== 'string' || !rawText.trim()) {
