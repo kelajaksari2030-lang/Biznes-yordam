@@ -243,6 +243,7 @@ export interface QuotaGenerationResult extends QuotaInfo {
   adText: string;
   headline?: string;
   hashtags?: string[];
+  model: string;
 }
 
 /**
@@ -273,6 +274,7 @@ export async function enforceQuotaAndGenerateAd(
     adText: result.adText,
     headline: result.headline,
     hashtags: result.hashtags,
+    model: result.model,
     ...quota,
   };
 }

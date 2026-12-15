@@ -31,6 +31,7 @@ import {
 import {
   GEMINI_MODEL,
   resolveGeminiModels,
+  probeGeminiModels,
   GeminiCallOptions,
   GeminiServiceError,
   generateAdLabWithGemini,
@@ -161,6 +162,11 @@ export function createApp(deps?: AppDependencies) {
     });
   });
 
+  app.get('/health/gemini-models', async (_req: Request, res: Response) => {
+    const results = await probeGeminiModels(deps?.geminiOptions?.apiKey);
+    res.status(200).json({ results });
+  });
+
   app.get('/', (_req: Request, res: Response) => {
     res.status(200).send(`
       <html>
@@ -252,12 +258,13 @@ export function createApp(deps?: AppDependencies) {
         geminiOptions: deps?.geminiOptions,
         verifiedIdentity: getVerifiedIdentity(req),
       });
+      const { model: usedModel, ...adResult } = result;
 
       return res.status(200).json({
         success: true,
         source: 'gemini',
-        model: GEMINI_MODEL,
-        ...result,
+        model: usedModel,
+        ...adResult,
       });
     } catch (error: any) {
       return handleAiEndpointError(error, res, 'Ad generation');
@@ -287,11 +294,12 @@ export function createApp(deps?: AppDependencies) {
         { quotaStore: deps?.quotaStore, verifiedIdentity: getVerifiedIdentity(req) }
       );
 
+      const { model: usedModel, ...data } = result;
       return res.status(200).json({
         success: true,
         source: 'gemini',
-        model: GEMINI_MODEL,
-        data: result,
+        model: usedModel,
+        data,
         ...quota,
       });
     } catch (error: any) {
@@ -322,11 +330,12 @@ export function createApp(deps?: AppDependencies) {
         { quotaStore: deps?.quotaStore, verifiedIdentity: getVerifiedIdentity(req) }
       );
 
+      const { model: usedModel, ...data } = result;
       return res.status(200).json({
         success: true,
         source: 'gemini',
-        model: GEMINI_MODEL,
-        data: result,
+        model: usedModel,
+        data,
         ...quota,
       });
     } catch (error: any) {
@@ -357,11 +366,12 @@ export function createApp(deps?: AppDependencies) {
         { quotaStore: deps?.quotaStore, verifiedIdentity: getVerifiedIdentity(req) }
       );
 
+      const { model: usedModel, ...data } = result;
       return res.status(200).json({
         success: true,
         source: 'gemini',
-        model: GEMINI_MODEL,
-        data: result,
+        model: usedModel,
+        data,
         ...quota,
       });
     } catch (error: any) {
@@ -392,11 +402,12 @@ export function createApp(deps?: AppDependencies) {
         { quotaStore: deps?.quotaStore, verifiedIdentity: getVerifiedIdentity(req) }
       );
 
+      const { model: usedModel, ...data } = result;
       return res.status(200).json({
         success: true,
         source: 'gemini',
-        model: GEMINI_MODEL,
-        data: result,
+        model: usedModel,
+        data,
         ...quota,
       });
     } catch (error: any) {

@@ -33,6 +33,63 @@ export function resolveGeminiModels(): string[] {
   return Array.from(new Set([primary, ...fallbacks]));
 }
 
+export const DEFAULT_GEMINI_COOLDOWN_MS = 3 * 60 * 1000;
+const modelCooldownUntil = new Map<string, number>();
+
+export function getGeminiCooldownMs(): number {
+  const envVal = Number(process.env.GEMINI_MODEL_COOLDOWN_MS);
+  if (Number.isFinite(envVal) && envVal >= 0) {
+    return envVal;
+  }
+  return DEFAULT_GEMINI_COOLDOWN_MS;
+}
+
+/** Skips models that returned an overload error (503) recently. */
+export function getReadyGeminiModels(now: number = Date.now()): string[] {
+  const all = resolveGeminiModels();
+  const ready = all.filter((model) => (modelCooldownUntil.get(model) ?? 0) <= now);
+  // If every model is cooling down, try all of them again rather than fail fast.
+  return ready.length > 0 ? ready : all;
+}
+
+export function resetGeminiCooldowns(): void {
+  modelCooldownUntil.clear();
+}
+
+/** Lightweight live check of every model in the chain with the real API key. */
+export async function probeGeminiModels(
+  apiKeyOverride?: string
+): Promise<Array<{ model: string; ok: boolean; status?: number; message?: string }>> {
+  const apiKey = resolveGeminiApiKey(apiKeyOverride);
+  if (!apiKey) return [];
+  const ai = new GoogleGenAI({ apiKey });
+  const results: Array<{ model: string; ok: boolean; status?: number; message?: string }> = [];
+  for (const model of resolveGeminiModels()) {
+    try {
+      const response = await ai.models.generateContent({
+        model,
+        contents: 'Return JSON: {"ok":true}',
+        config: { responseMimeType: 'application/json' },
+      });
+      const text = typeof response.text === 'string' ? response.text : '';
+      if (!text.trim()) {
+        results.push({ model, ok: false, message: 'empty response' });
+      } else {
+        JSON.parse(text);
+        results.push({ model, ok: true });
+      }
+    } catch (err: any) {
+      results.push({
+        model,
+        ok: false,
+        status: Number(err?.status || err?.statusCode || err?.code) || undefined,
+        message: String(err?.message || err).slice(0, 300),
+      });
+    }
+  }
+  return results;
+}
+
 export type GeminiErrorCode =
   | 'invalid_argument'
   | 'gemini_not_configured'
@@ -351,7 +408,7 @@ export async function callGeminiStructuredJson<T>(params: {
   responseSchema: unknown;
   validate: (parsed: any) => T;
   options?: GeminiCallOptions;
-}): Promise<T> {
+}): Promise<{ data: T; model: string }> {
   const { systemInstruction, prompt, responseSchema, validate, options } = params;
 
   const client = options?.clientOverride
@@ -373,7 +430,9 @@ export async function callGeminiStructuredJson<T>(params: {
   const startedAt = Date.now();
 
   let rawText = '';
-  const models = resolveGeminiModels();
+  let usedModel = '';
+  const models = getReadyGeminiModels();
+  const cooldownMs = getGeminiCooldownMs();
   let lastErr: any;
   let lastTransient = false;
   let succeeded = false;
@@ -398,6 +457,7 @@ export async function callGeminiStructuredJson<T>(params: {
           }),
           remainingMs
         );
+        usedModel = model;
         succeeded = true;
         break modelLoop;
       } catch (err: any) {
@@ -420,10 +480,17 @@ export async function callGeminiStructuredJson<T>(params: {
             502
           );
         }
-        const delayMs = retryDelayMs * Math.pow(2, attempt);
-        if (timeoutMs - (Date.now() - startedAt) > delayMs + 200) {
+        const delayMs = retryDelayMs;
+        const canRetry = attempt === 0 && timeoutMs - (Date.now() - startedAt) > delayMs + 200;
+        if (canRetry) {
           await new Promise((resolve) => setTimeout(resolve, delayMs));
+          continue;
         }
+        // Model is overloaded: skip it for a few minutes on the next requests.
+        if (cooldownMs > 0) {
+          modelCooldownUntil.set(model, Date.now() + cooldownMs);
+        }
+        break;
       }
     }
   }
@@ -471,7 +538,7 @@ export async function callGeminiStructuredJson<T>(params: {
   }
 
   try {
-    return validate(parsed);
+    return { data: validate(parsed), model: usedModel };
   } catch (err: any) {
     if (err instanceof GeminiServiceError) {
       throw err;
@@ -539,7 +606,7 @@ const AD_GENERATOR_SCHEMA = {
 export async function generateAdWithGemini(
   rawInput: any,
   options?: GeminiCallOptions
-): Promise<AdGeneratorAiResponse> {
+): Promise<AdGeneratorAiResponse & { model: string }> {
   const input = validateAdGeneratorInput(rawInput);
 
   const systemInstruction = [
@@ -562,7 +629,7 @@ export async function generateAdWithGemini(
     `- Bog'lanish ma'lumoti: ${input.contactInfo || "Ko'rsatilmagan"}`,
   ].join('\n');
 
-  return callGeminiStructuredJson<AdGeneratorAiResponse>({
+  const { data, model } = await callGeminiStructuredJson<AdGeneratorAiResponse>({
     systemInstruction,
     prompt,
     responseSchema: AD_GENERATOR_SCHEMA,
@@ -582,6 +649,7 @@ export async function generateAdWithGemini(
       return { adText, headline, hashtags };
     },
   });
+  return { ...data, model };
 }
 
 // ============================================================
@@ -686,7 +754,7 @@ const AD_LAB_SCHEMA = {
 export async function generateAdLabWithGemini(
   rawInput: any,
   options?: GeminiCallOptions
-): Promise<AdLabResult> {
+): Promise<AdLabResult & { model: string }> {
   const input = validateAdLabInput(rawInput);
 
   const systemInstruction = [
@@ -707,7 +775,7 @@ export async function generateAdLabWithGemini(
     `- Maxsus taklif yoki uslub: ${input.specialOfferOrStyle || "Ko'rsatilmagan"}`,
   ].join('\n');
 
-  const generated = await callGeminiStructuredJson<{
+  const { data: generated, model } = await callGeminiStructuredJson<{
     strategies: AdLabStrategy[];
     metricsComparison: AdLabMetricComparison[];
     recommendedStartingVariant: AdLabResult['recommendedStartingVariant'];
@@ -783,6 +851,7 @@ export async function generateAdLabWithGemini(
       specialOfferOrStyle: input.specialOfferOrStyle,
     },
     ...generated,
+    model,
   };
 }
 
@@ -849,7 +918,7 @@ const CUSTOMER_REPLIES_SCHEMA = {
 export async function generateCustomerRepliesWithGemini(
   rawInput: any,
   options?: GeminiCallOptions
-): Promise<CustomerRepliesAiResult> {
+): Promise<CustomerRepliesAiResult & { model: string }> {
   const input = validateCustomerRepliesInput(rawInput);
 
   const systemInstruction = [
@@ -871,7 +940,7 @@ export async function generateCustomerRepliesWithGemini(
     `- Qo'shimcha ma'lumot: ${input.additionalContext || "Yo'q"}`,
   ].join('\n');
 
-  return callGeminiStructuredJson<CustomerRepliesAiResult>({
+  const { data, model } = await callGeminiStructuredJson<CustomerRepliesAiResult>({
     systemInstruction,
     prompt,
     responseSchema: CUSTOMER_REPLIES_SCHEMA,
@@ -890,6 +959,7 @@ export async function generateCustomerRepliesWithGemini(
       return { replies };
     },
   });
+  return { ...data, model };
 }
 
 // ============================================================
@@ -979,7 +1049,7 @@ const BUSINESS_DIAGNOSTICS_SCHEMA = {
 export async function generateBusinessDiagnosticsWithGemini(
   rawInput: any,
   options?: GeminiCallOptions
-): Promise<BusinessDiagnosticsResult> {
+): Promise<BusinessDiagnosticsResult & { model: string }> {
   const input = validateBusinessDiagnosticsInput(rawInput);
 
   const systemInstruction = [
@@ -999,7 +1069,7 @@ export async function generateBusinessDiagnosticsWithGemini(
     `- Hozirgi bosh maqsad: ${input.currentGoal}`,
   ].join('\n');
 
-  const generated = await callGeminiStructuredJson<{
+  const { data: generated, model } = await callGeminiStructuredJson<{
     summary: string;
     topRisks: string[];
     growthOpportunities: string[];
@@ -1065,6 +1135,7 @@ export async function generateBusinessDiagnosticsWithGemini(
       currentGoal: input.currentGoal,
     },
     ...generated,
+    model,
   };
 }
 
@@ -1190,7 +1261,7 @@ const TODAY_NAVIGATOR_SCHEMA = {
 export async function generateTodayPlanWithGemini(
   rawInput: any,
   options?: GeminiCallOptions
-): Promise<TodayNavigatorPlan> {
+): Promise<TodayNavigatorPlan & { model: string }> {
   const input = validateTodayNavigatorInput(rawInput);
 
   const cleanedBudget = (input.budget || '').replace(/[\s_]+/g, '').toLowerCase();
@@ -1231,7 +1302,7 @@ export async function generateTodayPlanWithGemini(
     `- Mijozlar / so'rovlar holati: ${input.clientStatus || "Ko'rsatilmagan"}`,
   ].join('\n');
 
-  const generated = await callGeminiStructuredJson<{
+  const { data: generated, model } = await callGeminiStructuredJson<{
     singleMostImportantTask: TodayNavigatorPlan['singleMostImportantTask'];
     actionSteps: TodayTaskStep[];
     zeroCostCustomerAcquisitionTactic: TodayNavigatorPlan['zeroCostCustomerAcquisitionTactic'];
@@ -1341,5 +1412,6 @@ export async function generateTodayPlanWithGemini(
       clientStatus: input.clientStatus,
     },
     ...generated,
+    model,
   };
 }
