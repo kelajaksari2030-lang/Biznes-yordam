@@ -31,7 +31,14 @@ import {
   FileText,
   Lock,
   RotateCcw,
+  Puzzle,
 } from 'lucide-react';
+import {
+  EXTRA_MODULES,
+  canUseExtraModule,
+  setEnabledExtraModules,
+  useExtraModules,
+} from '../services/moduleVisibility';
 
 interface SettingsPageProps {
   onOpenPricing: () => void;
@@ -41,12 +48,13 @@ interface SettingsPageProps {
 
 export function SettingsPage({ onOpenPricing, onOpenBusinessProfile, onOpenReset }: SettingsPageProps) {
   const { user, currentPlan, signOutUser } = useAuth();
+  const enabledExtra = useExtraModules();
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [activeSection, setActiveSection] = useState<
-    'profile' | 'subscription' | 'appearance' | 'telegram' | 'security' | 'business' | 'data' | 'help'
+    'profile' | 'subscription' | 'modules' | 'appearance' | 'telegram' | 'security' | 'business' | 'data' | 'help'
   >('profile');
 
   // Telegram test state
@@ -78,6 +86,14 @@ export function SettingsPage({ onOpenPricing, onOpenBusinessProfile, onOpenReset
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handleToggleExtraModule = async (id: string, checked: boolean) => {
+    const next = checked
+      ? Array.from(new Set([...enabledExtra, id]))
+      : enabledExtra.filter((x) => x !== id);
+    setEnabledExtraModules(next);
+    await handleSaveSettings({ enabledExtraModules: next });
   };
 
   const handleTestTelegram = async () => {
@@ -119,6 +135,7 @@ export function SettingsPage({ onOpenPricing, onOpenBusinessProfile, onOpenReset
   const navItems = [
     { id: 'profile', label: 'Profil va Biznes Hisob', icon: User },
     { id: 'subscription', label: 'Obuna va Tariflar', icon: CreditCard },
+    { id: 'modules', label: "Qo'shimcha modullar", icon: Puzzle },
     { id: 'appearance', label: 'Tashqi Ko\'rinish & Maxsuslik', icon: Palette },
     { id: 'telegram', label: 'Telegram & Bildirishnomalar', icon: Send },
     { id: 'security', label: 'Xavfsizlik va Sessiyalar', icon: ShieldCheck },
@@ -278,6 +295,85 @@ export function SettingsPage({ onOpenPricing, onOpenBusinessProfile, onOpenReset
                   Tarifni Yangilash (Upgrade Plan)
                 </button>
               </div>
+
+              <div className="bg-[#F6F8F7] p-4 rounded-2xl border border-[#E0ECE8] space-y-2">
+                <p className="text-xs font-bold text-[#173B35]">
+                  {currentPlan.name} tarifingizda ochilgan imkoniyatlar:
+                </p>
+                {currentPlan.features.map((feat, idx) => (
+                  <div key={idx} className="flex items-start gap-2 text-xs text-[#112521]">
+                    <CheckCircle2 className="w-3.5 h-3.5 text-[#10B981] shrink-0 mt-0.5" />
+                    <span>{feat}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* SECTION 2b: Extra (optional) modules */}
+          {activeSection === 'modules' && (
+            <div className="space-y-5">
+              <div className="border-b border-[#E0ECE8] pb-3">
+                <h3 className="font-bold text-lg text-[#112521]">Qo'shimcha modullar</h3>
+                <p className="text-xs text-gray-500">
+                  Menyu soddalashishi uchun bu modullar yashirilgan. Kerak bo'lsa, shu yerdan yoqing.
+                </p>
+              </div>
+
+              <div className="space-y-2">
+                {EXTRA_MODULES.map((mod) => {
+                  const planAllowed = canUseExtraModule(mod.id, currentPlan?.id);
+                  const checked = planAllowed && enabledExtra.includes(mod.id);
+                  const requiredPlanLabel = mod.plan === 'ultra' ? 'Ultra tarifida' : 'Pro tarifida';
+                  return (
+                    <div
+                      key={mod.id}
+                      className={`flex items-center justify-between gap-3 p-3.5 rounded-xl border ${
+                        planAllowed
+                          ? 'bg-[#F6F8F7] border-[#E0ECE8]'
+                          : 'bg-gray-50 border-[#E0ECE8] opacity-80'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-[#112521] flex items-center gap-2">
+                          <span>{mod.label}</span>
+                          {!planAllowed && (
+                            <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-[#F5B85C]/30 text-[#173B35] border border-[#F5B85C]/60">
+                              {requiredPlanLabel}
+                            </span>
+                          )}
+                        </p>
+                        <p className="text-[11px] text-gray-500 mt-0.5">{mod.description}</p>
+                      </div>
+                      {planAllowed ? (
+                        <label className="flex items-center gap-2 shrink-0 cursor-pointer min-h-[36px]">
+                          <span className="text-[11px] font-semibold text-[#173B35]">
+                            {checked ? 'Yoqilgan' : "O'chiq"}
+                          </span>
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) => handleToggleExtraModule(mod.id, e.target.checked)}
+                            className="w-5 h-5 text-[#173B35] rounded focus:ring-[#173B35]"
+                          />
+                        </label>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={onOpenPricing}
+                          className="shrink-0 min-h-[36px] px-3 py-1.5 bg-[#173B35] text-white text-[11px] font-bold rounded-xl hover:bg-[#112521] transition cursor-pointer"
+                        >
+                          Tarifni ko'rish
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              <p className="text-[11px] text-gray-500 leading-relaxed">
+                Qo'shimcha modullar Pro va Ultra tariflarida ochiladi. Yoqilgan modullar tegishli bo'limda (Savdo & Ombor, Moliya & Jamoa, Mijozlar yoki Marketing & AI) paydo bo'ladi.
+              </p>
             </div>
           )}
 

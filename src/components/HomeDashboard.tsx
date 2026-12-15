@@ -45,6 +45,7 @@ import { getBusinessProfile } from '../services/businessService';
 import { buildDailyReport } from '../services/dailyReportService';
 import { buildTelegramShareUrl } from '../services/debtService';
 import { readScopedCache, writeScopedCache } from '../utils/userCache';
+import { useExtraModules, isTabVisible } from '../services/moduleVisibility';
 
 interface HomeDashboardProps {
   setActiveTab: (tab: ToolType) => void;
@@ -53,6 +54,8 @@ interface HomeDashboardProps {
 
 export const HomeDashboard: React.FC<HomeDashboardProps> = ({ setActiveTab, onOpenPricing }) => {
   const { user, currentPlan } = useAuth();
+  const enabledExtra = useExtraModules();
+  const showForecast = isTabVisible('business-forecast', enabledExtra, currentPlan?.id);
   const uid = user?.uid;
 
   // Scoped local storage cache readers for immediate zero-flash initial state
@@ -1039,14 +1042,16 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({ setActiveTab, onOp
             </p>
 
             <div className="pt-2 space-y-2">
-              <button
-                type="button"
-                onClick={() => setActiveTab('business-forecast')}
-                className="w-full py-2.5 px-3 bg-[#F5B85C] hover:bg-[#E5A749] text-[#112521] text-xs font-extrabold rounded-xl transition-all btn-tactile shadow-xs flex items-center justify-between cursor-pointer min-h-[38px]"
-              >
-                <span>Biznes prognozi moduli</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
+              {showForecast && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('business-forecast')}
+                  className="w-full py-2.5 px-3 bg-[#F5B85C] hover:bg-[#E5A749] text-[#112521] text-xs font-extrabold rounded-xl transition-all btn-tactile shadow-xs flex items-center justify-between cursor-pointer min-h-[38px]"
+                >
+                  <span>Biznes prognozi moduli</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setActiveTab('ad-generator')}

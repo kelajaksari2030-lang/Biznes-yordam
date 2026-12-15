@@ -10,12 +10,13 @@ interface PricingModalProps {
 }
 
 export const PricingModal: React.FC<PricingModalProps> = ({ isOpen, onClose }) => {
-  const { currentPlan, user } = useAuth();
+  const { currentPlan, user, refreshProfileAndUsage } = useAuth();
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const [loadingPlan, setLoadingPlan] = useState<string | null>(null);
   const [errorState, setErrorState] = useState<{ plan: 'pro' | 'ultra' | 'auth'; message: string } | null>(null);
   const [orderId, setOrderId] = useState<string | null>(null);
   const [paymentStatus, setPaymentStatus] = useState<string | null>(null);
+  const [paidPlan, setPaidPlan] = useState<'pro' | 'ultra' | null>(null);
 
   useEffect(() => {
     if (!orderId || !isOpen) return;
@@ -35,7 +36,9 @@ export const PricingModal: React.FC<PricingModalProps> = ({ isOpen, onClose }) =
         if (data.success && !cancelled) {
           if (data.status === 'paid') {
             setPaymentStatus('To\'lov muvaffaqiyatli amalga oshirildi!');
+            setPaidPlan(data.plan === 'ultra' ? 'ultra' : 'pro');
             setOrderId(null);
+            void refreshProfileAndUsage();
           } else if (data.status === 'cancelled') {
             setPaymentStatus('To\'lov bekor qilindi.');
             setOrderId(null);
@@ -125,8 +128,8 @@ export const PricingModal: React.FC<PricingModalProps> = ({ isOpen, onClose }) =
             <h3 id="pricing-modal-title" className="text-xl font-bold text-[#173B35] mt-1">
               BESTO obuna shartlari
             </h3>
-            <p className="text-xs text-[#52796F] mt-0.5">
-              Biznesingiz hajmiga mos tarifni tanlang. Hozirda barcha tizimga kirgan foydalanuvchilar Bepul tarifda xizmat ko'radilar.
+                        <p className="text-xs text-[#52796F] mt-0.5">
+              Biznesingiz hajmiga mos tarifni tanlang. To'lovdan keyin yangi imkoniyatlar darhol faollashadi.
             </p>
           </div>
           <button
@@ -147,6 +150,28 @@ export const PricingModal: React.FC<PricingModalProps> = ({ isOpen, onClose }) =
             overscrollBehaviorY: 'contain',
           }}
         >
+          {paidPlan && (
+            <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-2xl space-y-2">
+              <p className="text-sm font-extrabold text-emerald-900">🎉 {PLANS[paidPlan].name} tarifi faollashdi!</p>
+              <p className="text-xs font-semibold text-emerald-800">Sizga quyidagi imkoniyatlar ochildi:</p>
+              <div className="space-y-1.5">
+                {PLANS[paidPlan].features.map((feat, idx) => (
+                  <div key={idx} className="flex items-start gap-2 text-xs text-emerald-900">
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
+                    <span>{feat}</span>
+                  </div>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={onClose}
+                className="mt-1 w-full sm:w-auto min-h-[40px] px-4 py-2 bg-[#173B35] hover:bg-[#112521] text-white text-xs font-bold rounded-xl transition cursor-pointer"
+              >
+                Tushunarli, boshlash
+              </button>
+            </div>
+          )}
+
           {errorState?.plan === 'auth' && (
             <div className="p-3.5 bg-rose-50 border border-rose-200 rounded-2xl text-xs text-rose-800 font-medium">
               {errorState.message}
@@ -316,10 +341,6 @@ export const PricingModal: React.FC<PricingModalProps> = ({ isOpen, onClose }) =
                       <span>{feat}</span>
                     </div>
                   ))}
-                  <div className="flex items-start gap-2 pt-1 font-bold text-[#F5B85C]">
-                    <Sparkles className="w-3.5 h-3.5 text-[#F5B85C] shrink-0 mt-0.5" />
-                    <span>Aqlli biznes prognozi (Ultra eksklyuziv)</span>
-                  </div>
                 </div>
               </div>
 

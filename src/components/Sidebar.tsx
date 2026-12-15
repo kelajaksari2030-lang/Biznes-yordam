@@ -18,6 +18,7 @@ import {
 import { ToolType } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { getUserInitials } from '../utils/userInitials';
+import { useExtraModules, isTabVisible } from '../services/moduleVisibility';
 
 interface SidebarProps {
   activeTab: ToolType;
@@ -50,6 +51,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onOpenReset,
 }) => {
   const { user, currentPlan, dailyUsage, signOutUser } = useAuth();
+  const enabledExtra = useExtraModules();
   const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
   const [confirmSignOut, setConfirmSignOut] = useState(false);
   const profileMenuRef = useRef<HTMLDivElement>(null);
@@ -205,6 +207,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
               {group.items.map((item) => {
                 const Icon = item.icon;
                 const isActive = activeTab === item.id || Boolean(item.tabs?.includes(activeTab));
+                const visibleTabCount = item.tabs
+                  ? item.tabs.filter((tabId) => isTabVisible(tabId, enabledExtra, currentPlan?.id)).length
+                  : 0;
 
                 return (
                   <button
@@ -251,7 +256,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                               isActive ? 'text-white/70' : 'text-[#173B35]/55'
                             }`}
                           >
-                            {item.tabs.length} ta ulangan modul
+                            {visibleTabCount} ta ulangan modul
                           </span>
                         )}
                       </div>

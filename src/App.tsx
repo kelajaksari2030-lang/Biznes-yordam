@@ -44,6 +44,7 @@ import { BestoLoader } from './components/BestoLoader';
 import { SystemResetModal } from './components/SystemResetModal';
 import { WorkspaceHubBar } from './components/WorkspaceHubBar';
 import { useScrollReveal } from './hooks/useScrollReveal';
+import { syncExtraModulesFromProfile } from './services/moduleVisibility';
 
 const VALID_TABS: ToolType[] = [
   'home',
@@ -81,6 +82,11 @@ function AppContent() {
 
   // Re-observe and trigger scroll-reveal animations across authenticated routes
   useScrollReveal([activeTab, user?.uid]);
+
+  // Load the user's enabled extra modules (Settings → Qo'shimcha modullar)
+  useEffect(() => {
+    void syncExtraModulesFromProfile(user?.uid || '');
+  }, [user?.uid]);
 
   const [isAccountOpen, setIsAccountOpen] = useState(false);
   const [isPricingOpen, setIsPricingOpen] = useState(false);

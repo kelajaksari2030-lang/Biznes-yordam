@@ -1451,10 +1451,6 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({ onSignInCl
                     <span>{feat}</span>
                   </div>
                 ))}
-                <div className="flex items-start gap-2 font-bold text-[#173B35] pt-1">
-                  <Check className="w-4 h-4 text-[#173B35] shrink-0 mt-0.5" />
-                  <span>Ultra: Aqlli Biznes Prognozi (savdo, ombor, kassa)</span>
-                </div>
               </div>
             </div>
 

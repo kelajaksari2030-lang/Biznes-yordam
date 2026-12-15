@@ -23,6 +23,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   printerConfig: DEFAULT_PRINTER_CONFIG,
   telegramConfig: DEFAULT_TELEGRAM_CONFIG,
   loyaltyConfig: DEFAULT_LOYALTY_CONFIG,
+  enabledExtraModules: [],
   updatedAt: new Date().toISOString(),
 };
 

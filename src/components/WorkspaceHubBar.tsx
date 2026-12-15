@@ -2,7 +2,7 @@ import React from 'react';
 import { ToolType } from '../types';
 import { getWorkspaceForTab } from '../config/workspaces';
 import { useAuth } from '../context/AuthContext';
-import { canAccessBusinessForecast } from '../config/plans';
+import { useExtraModules, isTabVisible } from '../services/moduleVisibility';
 
 interface WorkspaceHubBarProps {
   activeTab: ToolType;
@@ -15,12 +15,13 @@ interface WorkspaceHubBarProps {
  */
 export const WorkspaceHubBar: React.FC<WorkspaceHubBarProps> = ({ activeTab, setActiveTab }) => {
   const { currentPlan } = useAuth();
+  const enabledExtra = useExtraModules();
   const workspace = getWorkspaceForTab(activeTab);
 
   if (!workspace) return null;
 
-  const visibleTabs = workspace.tabs.filter(
-    (tab) => tab.id !== 'business-forecast' || canAccessBusinessForecast(currentPlan?.id)
+  const visibleTabs = workspace.tabs.filter((tab) =>
+    isTabVisible(tab.id, enabledExtra, currentPlan?.id)
   );
 
   return (

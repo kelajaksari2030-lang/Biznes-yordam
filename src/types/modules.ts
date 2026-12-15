@@ -200,5 +200,7 @@ export interface AppSettings {
   printerConfig: PrinterConfig;
   telegramConfig: TelegramConfig;
   loyaltyConfig: LoyaltyConfig;
+  /** Optional modules the user has turned on in Settings (hidden by default) */
+  enabledExtraModules?: string[];
   updatedAt: string;
 }
