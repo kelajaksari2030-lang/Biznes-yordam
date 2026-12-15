@@ -17,7 +17,13 @@ interface PricingModalProps {
 }
 
 export const PricingModal: React.FC<PricingModalProps> = ({ isOpen, onClose }) => {
-  const { user, refreshProfileAndUsage } = useAuth();
+  const { user, refreshProfileAndUsage, currentPlan } = useAuth();
+  const planRank: Record<string, number> = { free: 0, pro: 1, ultra: 2, admin: 3 };
+  const activeRank = planRank[currentPlan.id] ?? 0;
+  const activePlanName =
+    currentPlan.id === 'admin'
+      ? 'Admin'
+      : (PLANS[currentPlan.id as 'free' | 'pro' | 'ultra']?.name ?? currentPlan.name);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const [loadingPlan, setLoadingPlan] = useState<string | null>(null);
   const [errorState, setErrorState] = useState<{ plan: 'pro' | 'ultra' | 'auth' | 'general'; message: string } | null>(null);
@@ -477,9 +483,15 @@ export const PricingModal: React.FC<PricingModalProps> = ({ isOpen, onClose }) =
                       <span className="text-xs font-bold uppercase tracking-wider text-[#173B35]">
                         {PLANS.free.name}
                       </span>
-                      <span className="text-[10px] font-bold text-[#173B35] bg-[#D7F0E5] px-2 py-0.5 rounded-full">
-                        Faol tarif
-                      </span>
+                      {currentPlan.id === 'free' ? (
+                        <span className="text-[10px] font-bold text-[#173B35] bg-[#D7F0E5] px-2 py-0.5 rounded-full">
+                          Faol tarif
+                        </span>
+                      ) : (
+                        <span className="text-[10px] font-bold text-[#52796F] bg-[#F6F8F7] border border-[#E0ECE8] px-2 py-0.5 rounded-full">
+                          {PLANS.free.badge}
+                        </span>
+                      )}
                     </div>
 
                     <div>
@@ -516,7 +528,9 @@ export const PricingModal: React.FC<PricingModalProps> = ({ isOpen, onClose }) =
                     disabled
                     className="w-full py-2.5 px-4 text-xs font-bold text-[#173B35]/70 bg-[#F6F8F7] border border-[#D7F0E5] rounded-xl opacity-90 cursor-default"
                   >
-                    Hozirgi faol tarifingiz
+                    {currentPlan.id === 'free'
+                      ? 'Hozirgi faol tarifingiz'
+                      : `Sizda ${activePlanName} tarifi faol`}
                   </button>
                 </div>
 
@@ -527,9 +541,15 @@ export const PricingModal: React.FC<PricingModalProps> = ({ isOpen, onClose }) =
                       <span className="text-xs font-bold uppercase tracking-wider text-[#173B35]">
                         {PLANS.pro.name}
                       </span>
-                      <span className="text-[10px] font-bold text-[#173B35] bg-[#F5B85C]/30 border border-[#F5B85C] px-2 py-0.5 rounded-full">
-                        {PLANS.pro.badge}
-                      </span>
+                      {currentPlan.id === 'pro' ? (
+                        <span className="text-[10px] font-bold text-[#173B35] bg-[#D7F0E5] px-2 py-0.5 rounded-full">
+                          Faol tarif
+                        </span>
+                      ) : (
+                        <span className="text-[10px] font-bold text-[#173B35] bg-[#F5B85C]/30 border border-[#F5B85C] px-2 py-0.5 rounded-full">
+                          {PLANS.pro.badge}
+                        </span>
+                      )}
                     </div>
 
                     <div>
@@ -565,10 +585,20 @@ export const PricingModal: React.FC<PricingModalProps> = ({ isOpen, onClose }) =
                   <div>
                     <button
                       onClick={() => handlePayment('pro')}
-                      disabled={loadingPlan === 'pro'}
-                      className="w-full py-3 px-4 min-h-[44px] bg-[#173B35] hover:bg-[#112521] text-white rounded-xl font-bold transition-all btn-tactile disabled:opacity-50 shadow-xs cursor-pointer"
+                      disabled={currentPlan.id === 'pro' || activeRank > 1 || loadingPlan === 'pro'}
+                      className={`w-full py-3 px-4 min-h-[44px] rounded-xl font-bold transition-all btn-tactile ${
+                        currentPlan.id === 'pro' || activeRank > 1
+                          ? 'bg-[#F6F8F7] text-[#173B35]/70 border border-[#D7F0E5] cursor-default'
+                          : 'bg-[#173B35] hover:bg-[#112521] text-white disabled:opacity-50 shadow-xs cursor-pointer'
+                      }`}
                     >
-                      {loadingPlan === 'pro' ? 'Kutilmoqda...' : "Karta orqali to'lash"}
+                      {currentPlan.id === 'pro'
+                        ? 'Hozirgi faol tarifingiz'
+                        : activeRank > 1
+                          ? `Sizda ${activePlanName} tarifi faol`
+                          : loadingPlan === 'pro'
+                            ? 'Kutilmoqda...'
+                            : "Karta orqali to'lash"}
                     </button>
                     {errorState?.plan === 'pro' && (
                       <p className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg p-2 mt-2 text-center">
@@ -585,9 +615,15 @@ export const PricingModal: React.FC<PricingModalProps> = ({ isOpen, onClose }) =
                       <span className="text-xs font-bold uppercase tracking-wider text-[#D7F0E5]">
                         {PLANS.ultra.name}
                       </span>
-                      <span className="text-[10px] font-bold text-[#173B35] bg-[#F5B85C] px-2 py-0.5 rounded-full shadow-xs">
-                        {PLANS.ultra.badge}
-                      </span>
+                      {currentPlan.id === 'ultra' ? (
+                        <span className="text-[10px] font-bold text-[#173B35] bg-[#D7F0E5] px-2 py-0.5 rounded-full shadow-xs">
+                          Faol tarif
+                        </span>
+                      ) : (
+                        <span className="text-[10px] font-bold text-[#173B35] bg-[#F5B85C] px-2 py-0.5 rounded-full shadow-xs">
+                          {PLANS.ultra.badge}
+                        </span>
+                      )}
                     </div>
 
                     <div>
@@ -623,10 +659,20 @@ export const PricingModal: React.FC<PricingModalProps> = ({ isOpen, onClose }) =
                   <div>
                     <button
                       onClick={() => handlePayment('ultra')}
-                      disabled={loadingPlan === 'ultra'}
-                      className="w-full py-3 px-4 min-h-[44px] bg-[#F5B85C] hover:bg-[#E2A448] text-[#173B35] rounded-xl font-extrabold transition-all btn-tactile disabled:opacity-50 shadow-md cursor-pointer"
+                      disabled={currentPlan.id === 'ultra' || activeRank > 2 || loadingPlan === 'ultra'}
+                      className={`w-full py-3 px-4 min-h-[44px] rounded-xl font-extrabold transition-all btn-tactile ${
+                        currentPlan.id === 'ultra' || activeRank > 2
+                          ? 'bg-white/10 text-[#D7F0E5]/70 border border-white/15 cursor-default'
+                          : 'bg-[#F5B85C] hover:bg-[#E2A448] text-[#173B35] disabled:opacity-50 shadow-md cursor-pointer'
+                      }`}
                     >
-                      {loadingPlan === 'ultra' ? 'Kutilmoqda...' : "Karta orqali to'lash"}
+                      {currentPlan.id === 'ultra'
+                        ? 'Hozirgi faol tarifingiz'
+                        : activeRank > 2
+                          ? `Sizda ${activePlanName} tarifi faol`
+                          : loadingPlan === 'ultra'
+                            ? 'Kutilmoqda...'
+                            : "Karta orqali to'lash"}
                     </button>
                     {errorState?.plan === 'ultra' && (
                       <p className="text-xs text-rose-200 bg-rose-950/60 border border-rose-400/30 rounded-lg p-2 mt-2 text-center">
