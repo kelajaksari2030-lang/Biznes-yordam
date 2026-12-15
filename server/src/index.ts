@@ -15,6 +15,7 @@ import {
   executeWithAiQuota,
   QuotaExceededError,
   QuotaStore,
+  VerifiedIdentity,
 } from './quotaService.js';
 import {
   createOrder,
@@ -106,16 +107,31 @@ function handleAiEndpointError(error: any, res: Response, contextLabel: string) 
     success: false,
     error: 'internal',
     source: 'error',
-    message: errMsg || "Serverda xatolik yuz berdi. Iltimos, keyinroq qayta urinib ko'ring.",
+    message: "Serverda xatolik yuz berdi. Iltimos, keyinroq qayta urinib ko'ring.",
   });
+}
+
+// Used only when CORS_ORIGIN is not set. Never fall back to an open wildcard.
+const DEFAULT_CORS_ORIGINS = [
+  'https://biznesyordam-58j9.onrender.com',
+  'http://localhost:3000',
+  'http://127.0.0.1:3000',
+];
+
+function getVerifiedIdentity(req: AuthenticatedRequest): VerifiedIdentity {
+  return {
+    email: req.user?.email ?? null,
+    admin: (req.user as any)?.admin === true,
+  };
 }
 
 export function createApp(deps?: AppDependencies) {
   const app = express();
   const authGuard = deps?.authMiddleware || requireFirebaseAuth;
 
-  const CORS_ORIGIN = process.env.CORS_ORIGIN || '*';
-  const allowedOrigins = CORS_ORIGIN.split(',')
+  const CORS_ORIGIN = (process.env.CORS_ORIGIN || '').trim();
+  const allowedOrigins = (CORS_ORIGIN || DEFAULT_CORS_ORIGINS.join(','))
+    .split(',')
     .map((o) => o.trim())
     .filter(Boolean);
 
@@ -130,7 +146,7 @@ export function createApp(deps?: AppDependencies) {
         }
         return callback(new Error('CORS policy: Origin not allowed'), false);
       },
-      credentials: true,
+      credentials: false,
       methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
       allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With'],
     })
@@ -232,6 +248,7 @@ export function createApp(deps?: AppDependencies) {
       const result = await enforceQuotaAndGenerateAd(userId, validatedInput, {
         quotaStore: deps?.quotaStore,
         geminiOptions: deps?.geminiOptions,
+        verifiedIdentity: getVerifiedIdentity(req),
       });
 
       return res.status(200).json({
@@ -265,7 +282,7 @@ export function createApp(deps?: AppDependencies) {
         userId,
         validatedInput.simulatedTier,
         () => generateAdLabWithGemini(validatedInput, deps?.geminiOptions),
-        { quotaStore: deps?.quotaStore }
+        { quotaStore: deps?.quotaStore, verifiedIdentity: getVerifiedIdentity(req) }
       );
 
       return res.status(200).json({
@@ -300,7 +317,7 @@ export function createApp(deps?: AppDependencies) {
         userId,
         validatedInput.simulatedTier,
         () => generateCustomerRepliesWithGemini(validatedInput, deps?.geminiOptions),
-        { quotaStore: deps?.quotaStore }
+        { quotaStore: deps?.quotaStore, verifiedIdentity: getVerifiedIdentity(req) }
       );
 
       return res.status(200).json({
@@ -335,7 +352,7 @@ export function createApp(deps?: AppDependencies) {
         userId,
         validatedInput.simulatedTier,
         () => generateBusinessDiagnosticsWithGemini(validatedInput, deps?.geminiOptions),
-        { quotaStore: deps?.quotaStore }
+        { quotaStore: deps?.quotaStore, verifiedIdentity: getVerifiedIdentity(req) }
       );
 
       return res.status(200).json({
@@ -370,7 +387,7 @@ export function createApp(deps?: AppDependencies) {
         userId,
         validatedInput.simulatedTier,
         () => generateTodayPlanWithGemini(validatedInput, deps?.geminiOptions),
-        { quotaStore: deps?.quotaStore }
+        { quotaStore: deps?.quotaStore, verifiedIdentity: getVerifiedIdentity(req) }
       );
 
       return res.status(200).json({

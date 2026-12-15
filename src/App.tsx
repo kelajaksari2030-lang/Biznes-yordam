@@ -5,7 +5,7 @@
  * Professional S+ Architecture with Left Sidebar & Mobile Drawer
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, lazy, Suspense } from 'react';
 import { ToolType } from './types';
 import { Sidebar } from './components/Sidebar';
 import { TopHeader } from './components/TopHeader';
@@ -21,7 +21,10 @@ import { AuthProvider, useAuth } from './context/AuthContext';
 import { DiagnosticProvider } from './context/DiagnosticContext';
 import { DiagnosticPanel } from './components/DiagnosticPanel';
 import { SignInScreen } from './components/SignInScreen';
-import { PublicLandingPage } from './components/PublicLandingPage';
+// Landing page (with Three.js 3D hero) is loaded on demand to keep the app bundle small.
+const PublicLandingPage = lazy(() =>
+  import('./components/PublicLandingPage').then((m) => ({ default: m.PublicLandingPage }))
+);
 import { AccountStatusModal } from './components/AccountStatusModal';
 import { PricingModal } from './components/PricingModal';
 import { BusinessProfileModal } from './components/BusinessProfileModal';
@@ -128,7 +131,17 @@ function AppContent() {
 
   // Public marketing website for visitors; authenticated workspace once signed in
   if (!user) {
-    return <PublicLandingPage />;
+    return (
+      <Suspense
+        fallback={
+          <div className="min-h-screen bg-[#0B1815] flex items-center justify-center text-[#D7F0E5] text-sm font-semibold">
+            BESTO yuklanmoqda...
+          </div>
+        }
+      >
+        <PublicLandingPage />
+      </Suspense>
+    );
   }
 
   return (

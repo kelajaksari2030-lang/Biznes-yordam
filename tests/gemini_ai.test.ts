@@ -94,7 +94,11 @@ function makeTestAuthMiddleware() {
         message: 'Empty token',
       });
     }
-    req.user = { uid: token } as any;
+    // Mirror a verified Google ID token: email comes from the token, not from Firestore.
+    req.user = {
+      uid: token,
+      email: token === 'q_admin' ? 'kelajaksari2030@gmail.com' : `${token}@test.local`,
+    } as any;
     next();
   };
 }
@@ -737,6 +741,12 @@ async function runTests() {
       subscriptionStatus: 'active',
       email: 'kelajaksari2030@gmail.com',
     });
+    // Attacker: non-admin token, but profile email edited to the admin address.
+    quotaStore.users.set('q_spoof', {
+      currentPlan: 'free',
+      subscriptionStatus: 'active',
+      email: 'kelajaksari2030@gmail.com',
+    });
 
     // Seed near-limit counts for Pro (49/50) & Ultra (199/200)
     quotaStore.usage.set(`q_pro/${today}`, { adCount: 49, lastGeneratedAt: new Date().toISOString() });
@@ -804,6 +814,18 @@ async function runTests() {
       assert(
         adminRes.status === 200 && adminJson.dailyLimit === 999999 && adminJson.adCount === 11,
         'Verified admin (kelajaksari2030@gmail.com) gets unlimited quota (999999)'
+      );
+
+      // SEC: a non-admin token cannot gain admin quota by editing its profile email
+      quotaStore.usage.set(`q_spoof/${today}`, { adCount: 5, lastGeneratedAt: new Date().toISOString() });
+      const spoofRes = await fetch(`${baseUrl}/api/generate-ad`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer q_spoof' },
+        body: JSON.stringify({ productName: 'Spoof test product' }),
+      });
+      assert(
+        spoofRes.status === 429,
+        'Profile email spoofing does not grant admin quota (non-admin token stays on Free limit)'
       );
     });
   }

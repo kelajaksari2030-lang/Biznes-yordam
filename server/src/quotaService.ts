@@ -85,6 +85,15 @@ export interface QuotaStore {
   runTransaction<T>(fn: (tx: QuotaStoreTransaction) => Promise<T>): Promise<T>;
 }
 
+/**
+ * Identity taken from the verified Firebase ID token (never from a client-editable
+ * Firestore profile document).
+ */
+export interface VerifiedIdentity {
+  email?: string | null;
+  admin?: boolean;
+}
+
 export const firestoreQuotaStore: QuotaStore = {
   async runTransaction<T>(fn: (tx: QuotaStoreTransaction) => Promise<T>): Promise<T> {
     return adminDb.runTransaction(async (transaction) => {
@@ -127,7 +136,8 @@ export async function reserveAiQuota(
   userId: string,
   simulatedTier?: string,
   store: QuotaStore = firestoreQuotaStore,
-  now: Date = new Date()
+  now: Date = new Date(),
+  verifiedIdentity?: VerifiedIdentity
 ): Promise<QuotaReservation> {
   const dateKey = getTashkentDateKey(now);
 
@@ -138,10 +148,15 @@ export async function reserveAiQuota(
     let limit: number = PLAN_DAILY_LIMITS.free;
     let targetUsageDateKey = dateKey;
 
+    // Admin rights come from the verified ID token when it is supplied.
+    // The Firestore profile email is client-writable, so it is only used by
+    // legacy callers that do not provide a verified identity.
+    const isAdmin = verifiedIdentity
+      ? verifiedIdentity.admin === true || isAdminUser(verifiedIdentity.email)
+      : isAdminUser(profile?.email);
+
     if (profile) {
-      const email = profile.email;
       const plan = profile.currentPlan;
-      const isAdmin = isAdminUser(email);
 
       if (isAdmin && ['free', 'pro', 'ultra'].includes(simulatedTier || '')) {
         userPlan = simulatedTier as PlanType;
@@ -213,10 +228,16 @@ export async function executeWithAiQuota<T>(
   userId: string,
   simulatedTier: string | undefined,
   task: () => Promise<T>,
-  options?: { quotaStore?: QuotaStore; now?: Date }
+  options?: { quotaStore?: QuotaStore; now?: Date; verifiedIdentity?: VerifiedIdentity }
 ): Promise<{ result: T; quota: QuotaInfo }> {
   const store = options?.quotaStore || firestoreQuotaStore;
-  const reservation = await reserveAiQuota(userId, simulatedTier, store, options?.now);
+  const reservation = await reserveAiQuota(
+    userId,
+    simulatedTier,
+    store,
+    options?.now,
+    options?.verifiedIdentity
+  );
 
   try {
     const result = await task();
@@ -244,13 +265,18 @@ export async function enforceQuotaAndGenerateAd(
     quotaStore?: QuotaStore;
     geminiOptions?: GeminiCallOptions;
     now?: Date;
+    verifiedIdentity?: VerifiedIdentity;
   }
 ): Promise<QuotaGenerationResult> {
   const { result, quota } = await executeWithAiQuota(
     userId,
     formData.simulatedTier,
     () => generateAdWithGemini(formData, options?.geminiOptions),
-    { quotaStore: options?.quotaStore, now: options?.now }
+    {
+      quotaStore: options?.quotaStore,
+      now: options?.now,
+      verifiedIdentity: options?.verifiedIdentity,
+    }
   );
 
   return {
