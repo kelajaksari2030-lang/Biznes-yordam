@@ -11,8 +11,8 @@ import { AdFormData } from './adGenerator.js';
 export const GEMINI_MODEL = 'gemini-4-hydrogen' as const;
 export const DEFAULT_GEMINI_TIMEOUT_MS = 25000;
 export const DEFAULT_GEMINI_FALLBACK_MODELS = [
-  'gemini-4-neon',
   'gemini-3.8-flash',
+  'gemini-3.5-flash-lite',
   'gemini-3.1-flash-lite',
 ] as const;
 
