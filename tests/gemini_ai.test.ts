@@ -385,7 +385,8 @@ async function runTests() {
           res.status === 200 &&
             json.status === 'ok' &&
             json.geminiConfigured === false &&
-            Object.keys(json).length === 2,
+            typeof json.telegramReportsConfigured === 'boolean' &&
+            Object.keys(json).length === 3,
           'GET /health returns { status: "ok", geminiConfigured: false } when GEMINI_API_KEY is unset'
         );
 
@@ -419,7 +420,8 @@ async function runTests() {
           res.status === 200 &&
             json.status === 'ok' &&
             json.geminiConfigured === true &&
-            Object.keys(json).length === 2 &&
+            typeof json.telegramReportsConfigured === 'boolean' &&
+            Object.keys(json).length === 3 &&
             !raw.includes(secretEnvKey),
           'GET /health returns { status: "ok", geminiConfigured: true } from GEMINI_API_KEY without exposing secret'
         );

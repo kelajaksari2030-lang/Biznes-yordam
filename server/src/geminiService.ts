@@ -9,7 +9,7 @@ import { GoogleGenAI, Type } from '@google/genai';
 import { AdFormData } from './adGenerator.js';
 
 export const GEMINI_MODEL = 'gemini-4-hydrogen' as const;
-export const DEFAULT_GEMINI_TIMEOUT_MS = 25000;
+export const DEFAULT_GEMINI_TIMEOUT_MS = 55000;
 export const DEFAULT_GEMINI_FALLBACK_MODELS = [
   'gemini-3.8-flash',
   'gemini-3.5-flash-lite',
