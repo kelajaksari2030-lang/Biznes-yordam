@@ -10,13 +10,6 @@ import {
   GeminiCallOptions,
 } from './geminiService.js';
 
-export const ADMIN_EMAIL = 'kelajaksari2030@gmail.com';
-
-export function isAdminUser(email?: string | null): boolean {
-  if (!email || typeof email !== 'string') return false;
-  return email.trim().toLowerCase() === ADMIN_EMAIL.toLowerCase();
-}
-
 export const TIMEZONE = 'Asia/Tashkent';
 
 export const PLAN_DAILY_LIMITS = {
@@ -90,7 +83,6 @@ export interface QuotaStore {
  * Firestore profile document).
  */
 export interface VerifiedIdentity {
-  email?: string | null;
   admin?: boolean;
 }
 
@@ -148,24 +140,22 @@ export async function reserveAiQuota(
     let limit: number = PLAN_DAILY_LIMITS.free;
     let targetUsageDateKey = dateKey;
 
-    // Admin rights come from the verified ID token when it is supplied.
-    // The Firestore profile email is client-writable, so it is only used by
-    // legacy callers that do not provide a verified identity.
-    const isAdmin = verifiedIdentity
-      ? verifiedIdentity.admin === true || isAdminUser(verifiedIdentity.email)
-      : isAdminUser(profile?.email);
+    // Admin rights come only from the verified ID token custom claim.
+    // Email and client-writable profile fields are never authorization sources.
+    const isAdmin = verifiedIdentity?.admin === true;
 
-    if (profile) {
+    if (isAdmin && ['free', 'pro', 'ultra'].includes(simulatedTier || '')) {
+      userPlan = simulatedTier as PlanType;
+      limit = PLAN_DAILY_LIMITS[userPlan];
+      targetUsageDateKey = `simulated_${simulatedTier}_${dateKey}`;
+    } else if (isAdmin) {
+      // Admin quota depends only on the verified token claim, not on a profile doc.
+      userPlan = 'ultra';
+      limit = 999999;
+    } else if (profile) {
       const plan = profile.currentPlan;
 
-      if (isAdmin && ['free', 'pro', 'ultra'].includes(simulatedTier || '')) {
-        userPlan = simulatedTier as PlanType;
-        limit = PLAN_DAILY_LIMITS[userPlan];
-        targetUsageDateKey = `simulated_${simulatedTier}_${dateKey}`;
-      } else if (isAdmin) {
-        userPlan = 'ultra';
-        limit = 999999;
-      } else if (
+      if (
         (plan === 'pro' || plan === 'ultra') &&
         profile.subscriptionStatus !== 'expired'
       ) {

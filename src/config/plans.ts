@@ -3,13 +3,14 @@
  * Defines Free, Pro, and Ultra plan tiers and authoritative limits
  */
 
-export const ADMIN_EMAIL = 'kelajaksari2030@gmail.com';
-
 export type SimulatedTier = 'admin' | 'free' | 'pro' | 'ultra';
 
-export function isAdminUser(email?: string | null): boolean {
-  if (!email || typeof email !== 'string') return false;
-  return email.trim().toLowerCase() === ADMIN_EMAIL.toLowerCase();
+/**
+ * Admin rights come only from the Firebase ID token custom claim `admin: true`.
+ * Email addresses are never an authorization source.
+ */
+export function isAdminUser(claims?: Record<string, unknown> | null): boolean {
+  return claims?.admin === true;
 }
 
 export interface PlanEntitlements {

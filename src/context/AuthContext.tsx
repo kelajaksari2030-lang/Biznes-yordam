@@ -36,6 +36,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [dailyUsage, setDailyUsage] = useState<DailyUsageDoc | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [isAdminClaim, setIsAdminClaim] = useState<boolean>(false);
   const lastUidRef = useRef<string | null>(null);
 
   const [simulatedTier, setSimulatedTierState] = useState<SimulatedTier>(() => {
@@ -61,8 +62,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const configStatus = checkFirebaseStatus();
 
-  // True admin identity derived strictly from Firebase Auth email (never changes regardless of test mode)
-  const isAdmin = isAdminUser(user?.email);
+  // True admin identity derived strictly from the Firebase ID token custom claim
+  const isAdmin = isAdminClaim;
 
   // Authoritatively derive current/effective plan.
   // Non-admin users are strictly locked to Firestore profile.
@@ -114,8 +115,22 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
         setUser(currentUser);
         if (currentUser) {
+          try {
+            // Force refresh so a newly granted admin claim applies without re-login.
+            const tokenResult = await currentUser.getIdTokenResult(true);
+            // Ignore a stale result if the user changed during the refresh.
+            if (auth?.currentUser?.uid === currentUser.uid) {
+              setIsAdminClaim(isAdminUser(tokenResult.claims));
+            }
+          } catch (err) {
+            console.error('Failed to read admin claim:', err);
+            if (auth?.currentUser?.uid === currentUser.uid) {
+              setIsAdminClaim(false);
+            }
+          }
           await loadUserData(currentUser);
         } else {
+          setIsAdminClaim(false);
           setUserProfile(null);
           setDailyUsage(null);
         }
@@ -175,6 +190,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const signOutUser = async () => {
     clearAllUserBusinessCaches();
     lastUidRef.current = null;
+
+    setIsAdminClaim(false);
 
     if (!auth) {
       setUser(null);

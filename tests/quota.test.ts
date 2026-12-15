@@ -304,39 +304,52 @@ async function runTestSuite() {
     );
   }
 
-  // --- Test 9: Admin User (kelajaksari2030@gmail.com) Unlimited Quota & Privileges ---
+  // --- Test 9: Admin Claim Unlimited Quota & Email Is Not Authorization ---
   {
     const store = new MockFirestoreStore();
     const adminUid = 'admin_user_2030';
     store.users.set(adminUid, {
       currentPlan: 'free',
       subscriptionStatus: 'active',
-      email: 'kelajaksari2030@gmail.com',
     });
 
     // Run 10 generations for admin (more than free limit of 5)
     let lastRes: any = null;
     for (let i = 1; i <= 10; i++) {
-      lastRes = await executeQuotaEnforcedAdGeneration(store, adminUid, sampleFormData);
+      lastRes = await executeQuotaEnforcedAdGeneration(store, adminUid, sampleFormData, new Date(), true);
     }
 
     assert(
       lastRes && lastRes.dailyLimit === 999999 && lastRes.adCount === 10,
-      'Admin user (kelajaksari2030@gmail.com) gets unlimited daily ad generation quota'
+      'User with admin custom claim gets unlimited daily ad generation quota'
     );
 
-    // Verify case-insensitive email check
-    const adminUidUpper = 'admin_user_upper';
-    store.users.set(adminUidUpper, {
+    // Admin claim without a profile document still gets unlimited quota
+    const adminNoProfileUid = 'admin_no_profile';
+    const resNoProfile = await executeQuotaEnforcedAdGeneration(
+      store,
+      adminNoProfileUid,
+      sampleFormData,
+      new Date(),
+      true
+    );
+    assert(
+      resNoProfile.dailyLimit === 999999,
+      'Admin custom claim gets unlimited quota even without a profile document'
+    );
+
+    // Admin email in profile without the claim must stay on Free limits
+    const emailOnlyUid = 'email_only_user';
+    store.users.set(emailOnlyUid, {
       currentPlan: 'free',
       subscriptionStatus: 'active',
-      email: 'KELAJAKSARI2030@GMAIL.COM',
+      email: 'kelajaksari2030@gmail.com',
     });
 
-    const resUpper = await executeQuotaEnforcedAdGeneration(store, adminUidUpper, sampleFormData);
+    const resEmailOnly = await executeQuotaEnforcedAdGeneration(store, emailOnlyUid, sampleFormData);
     assert(
-      resUpper.dailyLimit === 999999,
-      'Admin check is case-insensitive for KELAJAKSARI2030@GMAIL.COM'
+      resEmailOnly.dailyLimit === 5,
+      'Admin email in profile without the admin claim is NOT admin'
     );
   }
 
@@ -347,13 +360,12 @@ async function runTestSuite() {
     store.users.set(adminUid, {
       currentPlan: 'free',
       subscriptionStatus: 'active',
-      email: 'kelajaksari2030@gmail.com',
     });
 
     // Admin simulates 'free' tier (limit = 5)
     const simFreePayload = { ...sampleFormData, simulatedTier: 'free' };
     for (let i = 1; i <= 5; i++) {
-      const res = await executeQuotaEnforcedAdGeneration(store, adminUid, simFreePayload);
+      const res = await executeQuotaEnforcedAdGeneration(store, adminUid, simFreePayload, new Date(), true);
       assert(
         res.plan === 'free' && res.dailyLimit === 5 && res.adCount === i,
         `Admin Free simulation generation ${i}/5 succeeded`
@@ -362,7 +374,7 @@ async function runTestSuite() {
 
     // 6th generation in Free simulation mode MUST trigger resource-exhausted error
     try {
-      await executeQuotaEnforcedAdGeneration(store, adminUid, simFreePayload);
+      await executeQuotaEnforcedAdGeneration(store, adminUid, simFreePayload, new Date(), true);
       assert(false, '6th generation in Free simulation mode should be rejected');
     } catch (err: any) {
       assert(
@@ -372,7 +384,7 @@ async function runTestSuite() {
     }
 
     // Switch admin back to Real Admin Mode (simulatedTier: 'admin' / undefined)
-    const realRes = await executeQuotaEnforcedAdGeneration(store, adminUid, sampleFormData);
+    const realRes = await executeQuotaEnforcedAdGeneration(store, adminUid, sampleFormData, new Date(), true);
     assert(
       realRes.dailyLimit === 999999 && realRes.adCount === 1,
       'Real admin mode uses pristine unsimulated counter and retains unlimited quota'
@@ -383,7 +395,7 @@ async function runTestSuite() {
     store.users.set(attackerUid, {
       currentPlan: 'free',
       subscriptionStatus: 'active',
-      email: 'attacker@gmail.com',
+      email: 'kelajaksari2030@gmail.com',
     });
 
     const spoofedPayload = { ...sampleFormData, simulatedTier: 'ultra' };

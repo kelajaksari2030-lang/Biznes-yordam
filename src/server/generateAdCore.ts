@@ -11,7 +11,6 @@
 
 import { AdFormData } from '../types';
 import { generateAdText } from '../data/adTemplates';
-import { isAdminUser } from '../config/plans';
 
 export const TIMEZONE = 'Asia/Tashkent';
 
@@ -133,7 +132,8 @@ export async function executeQuotaEnforcedAdGeneration(
   store: TransactionalStore,
   userId: string | undefined | null,
   rawFormData: any,
-  now: Date = new Date()
+  now: Date = new Date(),
+  isAdminClaim = false
 ): Promise<QuotaEnforcementSuccess> {
   // 1. Mandatory Authentication Check
   if (!userId || typeof userId !== 'string' || userId.trim() === '') {
@@ -157,7 +157,8 @@ export async function executeQuotaEnforcedAdGeneration(
     let limit = PLAN_DAILY_LIMITS.free;
     let targetUsageDateKey = dateKey;
 
-    const isAdmin = isAdminUser(userDoc?.email);
+    // Admin rights come only from the verified token custom claim, never from profile data.
+    const isAdmin = isAdminClaim === true;
     const requestedSimulatedTier = rawFormData?.simulatedTier;
 
     if (isAdmin && ['free', 'pro', 'ultra'].includes(requestedSimulatedTier)) {

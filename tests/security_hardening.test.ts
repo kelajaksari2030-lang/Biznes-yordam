@@ -3,9 +3,9 @@
  *
  * Verifies:
  * 1. SEC-01: Custom claim `admin == true` grants plan update privileges in security rule logic.
- * 2. SEC-01: Legacy admin email `kelajaksari2030@gmail.com` fallback remains supported during migration.
+ * 2. SEC-01: Admin email without the custom claim never grants admin rights.
  * 3. SEC-01: Non-admin users cannot write or escalate plan/subscription fields.
- * 4. SEC-01: Client-side spoof attempts without admin claims or admin email fail authorization checks.
+ * 4. SEC-01: Client-side spoof attempts without the admin claim fail authorization checks.
  * 5. SEC-02: Connection probe `/test/connection` denies unauthenticated reads.
  * 6. SEC-02: Connection probe `/test/connection` allows authenticated reads.
  */
@@ -45,13 +45,7 @@ function isOwner(req: MockRequest, userId: string): boolean {
 
 function isAdmin(req: MockRequest): boolean {
   if (!isSignedIn(req) || !req.auth) return false;
-  const token = req.auth;
-  const hasCustomClaim = token.admin === true;
-  const isFallbackAdminEmail =
-    token.email_verified === true &&
-    token.email != null &&
-    token.email.toLowerCase() === 'kelajaksari2030@gmail.com';
-  return hasCustomClaim || isFallbackAdminEmail;
+  return req.auth.admin === true;
 }
 
 function canReadTestConnection(req: MockRequest): boolean {
@@ -118,7 +112,7 @@ assert(
 // ----------------------------------------------------
 // 2. SEC-01: Admin Privilege & Custom Claims Authorization
 // ----------------------------------------------------
-console.log('\n--- 2. SEC-01: Custom Claims & Legacy Email Fallback Authorization ---');
+console.log('\n--- 2. SEC-01: Custom Claim Only Authorization ---');
 
 const legacyAdminEmailReq: MockRequest = {
   auth: { uid: 'usr_legacy_admin', email: 'kelajaksari2030@gmail.com', email_verified: true },
@@ -141,12 +135,12 @@ assert(
   'User with custom claim admin == true is authorized as admin'
 );
 assert(
-  isAdmin(legacyAdminEmailReq) === true,
-  'User with verified legacy admin email is authorized as admin during migration'
+  isAdmin(legacyAdminEmailReq) === false,
+  'Admin email without the admin claim is NOT authorized as admin'
 );
 assert(
-  isAdmin(uppercaseLegacyAdminEmailReq) === true,
-  'Verified legacy admin email check is case-insensitive'
+  isAdmin(uppercaseLegacyAdminEmailReq) === false,
+  'Admin email in uppercase without the admin claim is NOT authorized as admin'
 );
 assert(
   isAdmin(unverifiedLegacyAdminEmailReq) === false,
@@ -257,8 +251,8 @@ assert(
     'usr_legacy_admin',
     { uid: 'usr_legacy_admin', currentPlan: 'free', subscriptionStatus: 'active' },
     { uid: 'usr_legacy_admin', currentPlan: 'pro', subscriptionStatus: 'active' }
-  ) === true,
-  'Verified legacy admin email user CAN update currentPlan during migration'
+  ) === false,
+  'User with admin email but no admin claim CANNOT update currentPlan'
 );
 
 assert(

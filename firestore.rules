@@ -18,10 +18,7 @@ service cloud.firestore {
     }
 
     function isAdmin() {
-      return isSignedIn() && (
-        (request.auth.token.admin == true) ||
-        (request.auth.token.email != null && request.auth.token.email_verified == true && request.auth.token.email.lower() == 'kelajaksari2030@gmail.com')
-      );
+      return isSignedIn() && request.auth.token.admin == true;
     }
 
     function incoming() {

@@ -26,8 +26,6 @@ import {
   CustomTemplateDoc,
 } from '../types/firestore';
 
-import { isAdminUser } from '../config/plans';
-
 export const getTodayDateKey = (): string => {
   const now = new Date();
   const year = now.getFullYear();
@@ -58,13 +56,14 @@ export async function getUserProfile(userId: string): Promise<UserProfile | null
 
 /**
  * Synchronize user profile on Google Sign-In
- * Creates initial profile with Free tier if not exists (Admin receives Ultra tier)
+ * Creates initial profile with Free tier if not exists.
+ * Admin rights come only from the ID token custom claim, so this function
+ * never writes an elevated plan into the profile document.
  * Preserves existing subscription plan and status (cannot be overwritten by client)
  */
 export async function syncUserProfile(user: User): Promise<UserProfile> {
   const docPath = `users/${user.uid}`;
   const nowIso = new Date().toISOString();
-  const isAdmin = isAdminUser(user.email);
 
   try {
     const docRef = doc(db, 'users', user.uid);
@@ -72,13 +71,13 @@ export async function syncUserProfile(user: User): Promise<UserProfile> {
     const snap = await getDoc(docRef);
 
     if (!snap.exists()) {
-      // First-time registration: Admin gets 'ultra', standard users get 'free'
+      // First-time registration always starts on the Free plan
       const initialProfile: UserProfile = {
         uid: user.uid,
         email: user.email || '',
         displayName: user.displayName || 'Tadbirkor',
         photoURL: user.photoURL || '',
-        currentPlan: isAdmin ? 'ultra' : 'free',
+        currentPlan: 'free',
         subscriptionStatus: 'active',
         planExpiresAt: null,
         createdAt: nowIso,
@@ -97,11 +96,6 @@ export async function syncUserProfile(user: User): Promise<UserProfile> {
         updatedAt: nowIso,
       };
 
-      if (isAdmin) {
-        updates.currentPlan = 'ultra';
-        updates.subscriptionStatus = 'active';
-      }
-
       await updateDoc(docRef, updates);
       return {
         ...existing,
@@ -116,7 +110,7 @@ export async function syncUserProfile(user: User): Promise<UserProfile> {
       email: user.email,
       displayName: user.displayName,
       photoURL: user.photoURL,
-      currentPlan: isAdmin ? 'ultra' : 'free',
+      currentPlan: 'free',
       subscriptionStatus: 'active',
       planExpiresAt: null,
       createdAt: nowIso,

@@ -120,7 +120,6 @@ const DEFAULT_CORS_ORIGINS = [
 
 function getVerifiedIdentity(req: AuthenticatedRequest): VerifiedIdentity {
   return {
-    email: req.user?.email ?? null,
     admin: (req.user as any)?.admin === true,
   };
 }

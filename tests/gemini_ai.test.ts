@@ -94,10 +94,11 @@ function makeTestAuthMiddleware() {
         message: 'Empty token',
       });
     }
-    // Mirror a verified Google ID token: email comes from the token, not from Firestore.
+    // Mirror a verified Firebase ID token: admin rights come only from the custom claim.
     req.user = {
       uid: token,
-      email: token === 'q_admin' ? 'kelajaksari2030@gmail.com' : `${token}@test.local`,
+      email: `${token}@test.local`,
+      admin: token === 'q_admin',
     } as any;
     next();
   };
@@ -813,7 +814,7 @@ async function runTests() {
       const adminJson: any = await adminRes.json();
       assert(
         adminRes.status === 200 && adminJson.dailyLimit === 999999 && adminJson.adCount === 11,
-        'Verified admin (kelajaksari2030@gmail.com) gets unlimited quota (999999)'
+        'Verified admin token with admin custom claim gets unlimited quota (999999)'
       );
 
       // SEC: a non-admin token cannot gain admin quota by editing its profile email

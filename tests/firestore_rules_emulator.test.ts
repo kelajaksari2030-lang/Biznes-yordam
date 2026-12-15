@@ -38,6 +38,10 @@ async function run(): Promise<void> {
     const otherDb = testEnv.authenticatedContext('other-1').firestore();
     const newOwnerDb = testEnv.authenticatedContext('new-owner').firestore();
     const adminDb = testEnv.authenticatedContext('admin-1', { admin: true }).firestore();
+    const emailOnlyAdminDb = testEnv.authenticatedContext('email-admin-1', {
+      email: 'kelajaksari2030@gmail.com',
+      email_verified: true,
+    }).firestore();
     const anonymousDb = testEnv.unauthenticatedContext().firestore();
 
     await assertSucceeds(getDoc(doc(ownerDb, 'test', 'connection')));
@@ -81,6 +85,16 @@ async function run(): Promise<void> {
       planExpiresAt: '2099-01-01T00:00:00.000Z',
     }));
     console.log('PASS: server-claimed admin can manage subscription fields');
+
+    await assertFails(setDoc(doc(emailOnlyAdminDb, 'users', 'email-admin-1'), {
+      uid: 'email-admin-1',
+      currentPlan: 'ultra',
+      subscriptionStatus: 'active',
+    }));
+    await assertFails(updateDoc(doc(emailOnlyAdminDb, 'users', 'owner-1'), {
+      currentPlan: 'ultra',
+    }));
+    console.log('PASS: admin email without the admin claim cannot escalate or change plans');
 
     await assertFails(setDoc(doc(ownerDb, 'users', 'owner-1', 'usage', 'today'), {
       userId: 'owner-1',

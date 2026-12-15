@@ -480,11 +480,11 @@ assert(canExportFinancialReports('other') === false, 'unknown tier: canExportFin
 
 // 2. Authoritative Effective Plan Derivation (exact logic from AuthContext.tsx)
 function deriveEffectivePlan(
-  email: string | null | undefined,
+  claims: { admin?: unknown } | null | undefined,
   userProfilePlan: 'free' | 'pro' | 'ultra' | undefined,
   simTier: SimulatedTier = 'admin'
 ) {
-  const isAdmin = isAdminUser(email);
+  const isAdmin = isAdminUser(claims);
   const currentPlan = (isAdmin && simTier !== 'admin' && PLANS[simTier])
     ? PLANS[simTier]
     : isAdmin
@@ -496,42 +496,46 @@ function deriveEffectivePlan(
 }
 
 // Regular Free User
-const regularFreePlan = deriveEffectivePlan('tadbirkor@gmail.com', 'free');
+const regularFreePlan = deriveEffectivePlan({ admin: false }, 'free');
 assert(regularFreePlan.id === 'free', 'Regular Free user receives Free plan');
 assert(canExportFinancialReports(regularFreePlan.id) === false, 'Regular Free user: CSV export is blocked');
 
 // Regular Pro User
-const regularProPlan = deriveEffectivePlan('pro_user@gmail.com', 'pro');
+const regularProPlan = deriveEffectivePlan({ admin: false }, 'pro');
 assert(regularProPlan.id === 'pro', 'Regular Pro user receives Pro plan');
 assert(canExportFinancialReports(regularProPlan.id) === true, 'Regular Pro user: CSV export is permitted');
 
 // Regular Ultra User
-const regularUltraPlan = deriveEffectivePlan('ultra_user@gmail.com', 'ultra');
+const regularUltraPlan = deriveEffectivePlan({ admin: false }, 'ultra');
 assert(regularUltraPlan.id === 'ultra', 'Regular Ultra user receives Ultra plan');
 assert(canExportFinancialReports(regularUltraPlan.id) === true, 'Regular Ultra user: CSV export is permitted');
 
 // Tamper Attempt: Regular Free user injects simulatedTier = 'pro' or 'ultra'
-const tamperedFreePlan = deriveEffectivePlan('tadbirkor@gmail.com', 'free', 'ultra');
+const tamperedFreePlan = deriveEffectivePlan({ admin: false }, 'free', 'ultra');
 assert(tamperedFreePlan.id === 'free', 'Tampering by non-admin is strictly ignored; remains Free plan');
 assert(canExportFinancialReports(tamperedFreePlan.id) === false, 'Tampered non-admin: CSV export remains blocked');
 
 // Admin in Default Mode
-const adminDefaultPlan = deriveEffectivePlan('kelajaksari2030@gmail.com', 'ultra', 'admin');
+const adminDefaultPlan = deriveEffectivePlan({ admin: true }, 'ultra', 'admin');
 assert(adminDefaultPlan.id === 'admin', 'Verified Admin in default mode receives Admin plan');
 assert(canExportFinancialReports(adminDefaultPlan.id) === true, 'Admin default mode: CSV export is permitted');
 
 // Admin Simulating Free
-const adminSimFreePlan = deriveEffectivePlan('kelajaksari2030@gmail.com', 'ultra', 'free');
+const adminSimFreePlan = deriveEffectivePlan({ admin: true }, 'ultra', 'free');
 assert(adminSimFreePlan.id === 'free', 'Verified Admin simulating Free receives Free plan');
 assert(canExportFinancialReports(adminSimFreePlan.id) === false, 'Admin simulating Free: CSV export is blocked (button hidden)');
 
 // Admin Simulating Pro
-const adminSimProPlan = deriveEffectivePlan('kelajaksari2030@gmail.com', 'ultra', 'pro');
+const adminSimProPlan = deriveEffectivePlan({ admin: true }, 'ultra', 'pro');
 assert(adminSimProPlan.id === 'pro', 'Verified Admin simulating Pro receives Pro plan');
 assert(canExportFinancialReports(adminSimProPlan.id) === true, 'Admin simulating Pro: CSV export is permitted (button shown)');
 
 // Admin Simulating Ultra
-const adminSimUltraPlan = deriveEffectivePlan('kelajaksari2030@gmail.com', 'ultra', 'ultra');
+const adminSimUltraPlan = deriveEffectivePlan({ admin: true }, 'ultra', 'ultra');
+
+// Email alone must never grant admin plan
+const emailOnlyPlan = deriveEffectivePlan({ admin: false }, 'ultra', 'free');
+assert(emailOnlyPlan.id === 'ultra', 'Non-admin claims ignore simulated tier');
 assert(adminSimUltraPlan.id === 'ultra', 'Verified Admin simulating Ultra receives Ultra plan');
 assert(canExportFinancialReports(adminSimUltraPlan.id) === true, 'Admin simulating Ultra: CSV export is permitted (button shown)');
 
