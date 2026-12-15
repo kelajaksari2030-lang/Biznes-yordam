@@ -144,7 +144,8 @@ export function createApp(deps?: AppDependencies) {
         if (allowedOrigins.includes(origin)) {
           return callback(null, true);
         }
-        return callback(new Error('CORS policy: Origin not allowed'), false);
+        // Not allowed: send no CORS header so the browser blocks the response.
+        return callback(null, false);
       },
       credentials: false,
       methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
