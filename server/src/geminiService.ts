@@ -352,8 +352,9 @@ export async function callGeminiStructuredJson<T>(params: {
 
   let rawText = '';
   let lastError: any;
+  const maxAttempts = 3;
 
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
     const elapsed = Date.now() - startedAt;
     const remainingMs = timeoutMs - elapsed;
     if (remainingMs <= 50) {
@@ -381,13 +382,29 @@ export async function callGeminiStructuredJson<T>(params: {
       if (err instanceof GeminiServiceError) {
         throw err;
       }
-      if (attempt === 0 && isTransientError(err) && timeoutMs - (Date.now() - startedAt) > retryDelayMs + 200) {
-        await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
-        continue;
+      const transient = isTransientError(err);
+      if (attempt < maxAttempts - 1 && transient) {
+        const delayMs = retryDelayMs * Math.pow(2, attempt);
+        if (timeoutMs - (Date.now() - startedAt) > delayMs + 200) {
+          await new Promise((resolve) => setTimeout(resolve, delayMs));
+          continue;
+        }
+      }
+      console.error(
+        '[gemini] upstream error',
+        err?.status || err?.statusCode || err?.code || 'unknown',
+        typeof err?.message === 'string' ? err.message.slice(0, 500) : 'unknown'
+      );
+      if (transient) {
+        throw new GeminiServiceError(
+          'gemini_upstream_error',
+          "Gemini AI xizmati hozir band. Iltimos, biroz kutib, qayta urinib ko'ring.",
+          503
+        );
       }
       throw new GeminiServiceError(
         'gemini_upstream_error',
-        `Gemini AI xizmati bilan ishlashda xatolik yuz berdi: ${err?.message || "Noma'lum xato"}`,
+        "Gemini AI xizmati bilan ishlashda xatolik yuz berdi. Keyinroq qayta urinib ko'ring.",
         502
       );
     }
