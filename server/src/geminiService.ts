@@ -56,40 +56,6 @@ export function resetGeminiCooldowns(): void {
   modelCooldownUntil.clear();
 }
 
-/** Lightweight live check of every model in the chain with the real API key. */
-export async function probeGeminiModels(
-  apiKeyOverride?: string
-): Promise<Array<{ model: string; ok: boolean; status?: number; message?: string }>> {
-  const apiKey = resolveGeminiApiKey(apiKeyOverride);
-  if (!apiKey) return [];
-  const ai = new GoogleGenAI({ apiKey });
-  const results: Array<{ model: string; ok: boolean; status?: number; message?: string }> = [];
-  for (const model of resolveGeminiModels()) {
-    try {
-      const response = await ai.models.generateContent({
-        model,
-        contents: 'Return JSON: {"ok":true}',
-        config: { responseMimeType: 'application/json' },
-      });
-      const text = typeof response.text === 'string' ? response.text : '';
-      if (!text.trim()) {
-        results.push({ model, ok: false, message: 'empty response' });
-      } else {
-        JSON.parse(text);
-        results.push({ model, ok: true });
-      }
-    } catch (err: any) {
-      results.push({
-        model,
-        ok: false,
-        status: Number(err?.status || err?.statusCode || err?.code) || undefined,
-        message: String(err?.message || err).slice(0, 300),
-      });
-    }
-  }
-  return results;
-}
-
 export type GeminiErrorCode =
   | 'invalid_argument'
   | 'gemini_not_configured'

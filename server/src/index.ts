@@ -31,7 +31,6 @@ import {
 import {
   GEMINI_MODEL,
   resolveGeminiModels,
-  probeGeminiModels,
   GeminiCallOptions,
   GeminiServiceError,
   generateAdLabWithGemini,
@@ -160,11 +159,6 @@ export function createApp(deps?: AppDependencies) {
       status: 'ok',
       geminiConfigured: isGeminiConfigured(deps?.geminiOptions?.apiKey),
     });
-  });
-
-  app.get('/health/gemini-models', async (_req: Request, res: Response) => {
-    const results = await probeGeminiModels(deps?.geminiOptions?.apiKey);
-    res.status(200).json({ results });
   });
 
   app.get('/', (_req: Request, res: Response) => {
