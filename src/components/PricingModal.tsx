@@ -471,6 +471,7 @@ export const PricingModal: React.FC<PricingModalProps> = ({ isOpen, onClose }) =
                 <div className="leading-relaxed">
                   <strong>To'lov va xavfsizlik:</strong> Pro va Ultra tariflariga o'tish karta orqali amalga oshiriladi.
                   Kartaga to'lov qilib, chekni yuboring. Admin tasdiqlagach, tarifingiz va kvotalaringiz darhol faollashadi.
+                  To'lov bir martalik: obuna avtomatik uzaytirilmaydi va kartangizdan keyingi oylar uchun pul yechilmaydi.
                 </div>
               </div>
 

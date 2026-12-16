@@ -406,7 +406,7 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({ onSignInCl
     },
     {
       q: "Pro yoki Ultra tariflariga qanday to‘lov qilinadi?",
-      a: "To‘lovlar O‘zbekistondagi rasmiy Click to‘lov shlyuzi orqali milliy valyuta (so‘m)da amalga oshiriladi. To‘lov tasdiqlangach, tarifingiz va kvotalaringiz server darajasida darhol avtomatlashtirilgan tarzda faollashadi."
+      a: "To‘lov karta orqali milliy valyuta (so‘m)da, bir martalik amalga oshiriladi: kartaga to‘lab, chekni yuborasiz, admin tasdiqlagach tarifingiz faollashadi. Obuna avtomatik uzaytirilmaydi, kartangizdan o‘z-o‘zidan pul yechilmaydi."
     },
     {
       q: "Mening biznes ma’lumotlarim xavfsiz saqlanadimi?",
