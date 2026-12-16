@@ -30,6 +30,7 @@ import {
 import { ToolType } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { getUserInitials } from '../utils/userInitials';
+import { LanguageToggle } from './LanguageToggle';
 
 interface TopHeaderProps {
   activeTab: ToolType;
@@ -260,6 +261,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
 
         {/* Right Action buttons */}
         <div className="flex items-center gap-3 shrink-0">
+          <LanguageToggle />
           <button
             onClick={onOpenPricing}
             className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#173B35] hover:text-[#112521] bg-white hover:bg-[#D7F0E5]/30 border border-[#E0ECE8] rounded-xl transition-all btn-tactile whitespace-nowrap shadow-2xs"
@@ -336,6 +338,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
 
         {/* Right: Quick Tariflar & Account Trigger */}
         <div className="flex items-center gap-1.5 sm:gap-2">
+          <LanguageToggle />
           <button
             onClick={onOpenPricing}
             className="flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[#173B35] bg-white border border-[#E0ECE8] rounded-xl btn-tactile min-h-[36px]"

@@ -39,6 +39,7 @@ import {
 } from 'lucide-react';
 import { PLANS } from '../config/plans';
 import { useAuth } from '../context/AuthContext';
+import { LanguageToggle } from './LanguageToggle';
 
 interface PublicLandingPageProps {
   onSignInClick?: () => void;
@@ -466,6 +467,7 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({ onSignInCl
 
           {/* Zone 3: Actions */}
           <div className="flex items-center gap-2.5 shrink-0">
+            <LanguageToggle dark />
             <button
               type="button"
               onClick={() => handleOpenAuth()}
@@ -1595,14 +1597,17 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({ onSignInCl
                   <p className="text-[11px] text-[#52796F]">Xavfsiz Firebase avtorizatsiyasi</p>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={handleCloseAuth}
-                className="text-[#52796F] hover:text-[#112521] p-1.5 rounded-lg transition-colors cursor-pointer"
-                aria-label="Yopish"
-              >
-                <X className="w-5 h-5" />
-              </button>
+              <div className="flex items-center gap-1.5">
+                <LanguageToggle />
+                <button
+                  type="button"
+                  onClick={handleCloseAuth}
+                  className="text-[#52796F] hover:text-[#112521] p-1.5 rounded-lg transition-colors cursor-pointer"
+                  aria-label="Yopish"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
             </div>
 
             {selectedPlanForAuth && (
