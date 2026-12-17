@@ -54,7 +54,7 @@ Xuddi shu sahifada yoki ochilgan xizmatning **Environment** bo'limida quyidagi o
 | :--- | :--- | :--- |
 | `NODE_ENV` | `production` | Ha |
 | `PORT` | `10000` (Render o'zi avtomatik ham o'rnatadi) | Ha |
-| `CORS_ORIGIN` | Frontend domen(lar)i, vergul bilan ajratiladi; `*` ishlatmang | Ha |
+| `CORS_ORIGIN` | Frontend origin(lar)i, vergul bilan ajratiladi; `*` ishlatmang; `NODE_ENV=production`da localhost qabul qilinmaydi | Ha |
 | `FIREBASE_PROJECT_ID` | `gen-lang-client-0498548617` | Ha |
 | `FIRESTORE_DATABASE_ID` | `ai-studio-biznesyordam-e0d6389f-9af4-4469-a3e0-1826035a54fd` | Ha |
 | `FIREBASE_SERVICE_ACCOUNT_KEY` | 1-qadamda yuklab olingan `.json` fayl ichidagi barcha matn | **Ha (A varianti)** |
@@ -135,4 +135,12 @@ npm run deploy:rules
 
 ### CORS ruxsat etilgan domenlari
 
-`CORS_ORIGIN` qiymatiga frontendning aniq origin manzilini kiriting (masalan, `https://sizning-frontend.onrender.com`). Bir nechta domen bo'lsa, vergul bilan ajrating. Brauzer so'rovlari ro'yxatda bo'lmagan originlardan CORS orqali ruxsat olmaydi. Render va AI Studio Preview domenlari o'zgarsa, ularni alohida ro'yxatga kiriting.
+`CORS_ORIGIN` qiymatiga frontendning aniq origin manzilini kiriting (masalan, `https://biznes-yordam.aslamboy927.workers.dev`). Bir nechta domen bo'lsa, vergul bilan ajrating: `https://a.example,https://b.example`.
+
+Qoidalar:
+- `*` wildcard hech qachon qabul qilinmaydi va e'tiborsiz qoldiriladi.
+- `NODE_ENV=production` bo'lganda `localhost`, `127.0.0.1` va `::1` manzillari ro'yxatdan olib tashlanadi.
+- `CORS_ORIGIN` berilmasa yoki umuman yaroqsiz bo'lsa, xavfsiz standart ro'yxat ishlatiladi: production frontend origin'i (`https://biznes-yordam.aslamboy927.workers.dev`), developmentda qo'shimcha `http://localhost:3000` va `http://127.0.0.1:3000`.
+- `CORS_ORIGIN` to'g'ri berilganda u standart ro'yxatni to'liq almashtiradi.
+- Ruxsat etilmagan brauzer origin'iga `403` va `{"error":"cors_origin_not_allowed"}` JSON javobi qaytadi; CORS sarlavhasi qo'shilmaydi. Bu oddiy backend xatolaridan (401, 400, 500) alohida kod bilan ajralib turadi.
+- Ruxsat etilgan origin uchun `OPTIONS` preflight so'roviga `204` javob va `Access-Control-Allow-Origin`, `Access-Control-Allow-Methods`, `Access-Control-Allow-Headers` sarlavhalari qaytadi.

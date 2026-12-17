@@ -11,6 +11,7 @@ import path from 'path';
 import { pathToFileURL } from 'url';
 import { createHash } from 'node:crypto';
 import { requireFirebaseAuth, AuthenticatedRequest } from './authMiddleware.js';
+import { parseCorsOrigins } from './corsConfig.js';
 import {
   enforceQuotaAndGenerateAd,
   executeWithAiQuota,
@@ -134,13 +135,6 @@ function handleAiEndpointError(error: any, res: Response, contextLabel: string) 
   });
 }
 
-// Used only when CORS_ORIGIN is not set. Never fall back to an open wildcard.
-const DEFAULT_CORS_ORIGINS = [
-  'https://biznes-yordam.aslamboy927.workers.dev',
-  'http://localhost:3000',
-  'http://127.0.0.1:3000',
-];
-
 function getVerifiedIdentity(req: AuthenticatedRequest): VerifiedIdentity {
   return {
     admin: (req.user as any)?.admin === true,
@@ -151,27 +145,36 @@ export function createApp(deps?: AppDependencies) {
   const app = express();
   const authGuard = deps?.authMiddleware || requireFirebaseAuth;
 
-  const CORS_ORIGIN = (process.env.CORS_ORIGIN || '').trim();
-  const allowedOrigins = (CORS_ORIGIN || DEFAULT_CORS_ORIGINS.join(','))
-    .split(',')
-    .map((o) => o.trim())
-    .filter(Boolean);
+  const allowedOrigins = parseCorsOrigins(process.env.CORS_ORIGIN, process.env.NODE_ENV);
+  const allowedOriginSet = new Set(allowedOrigins);
+
+  // Reject browser requests from unknown origins early with an explicit JSON
+  // error. Requests without an Origin header (curl, server-to-server) are not
+  // CORS requests and continue through normal Firebase auth.
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    const origin = (req.headers.origin || '').trim();
+    if (origin && !allowedOriginSet.has(origin)) {
+      return res.status(403).json({
+        success: false,
+        error: 'cors_origin_not_allowed',
+        message: "Bu domen backend serveriga murojaat qilishga ruxsatga ega emas.",
+      });
+    }
+    return next();
+  });
 
   app.use(
     cors({
       origin: (origin, callback) => {
-        if (!origin || allowedOrigins.includes('*')) {
+        if (!origin) {
           return callback(null, true);
         }
-        if (allowedOrigins.includes(origin)) {
-          return callback(null, true);
-        }
-        // Not allowed: send no CORS header so the browser blocks the response.
-        return callback(null, false);
+        return callback(null, allowedOriginSet.has(origin));
       },
       credentials: false,
-      methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-      allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With'],
+      methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+      allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept'],
+      maxAge: 86400,
     })
   );
   app.use(express.json({ limit: '6mb' }));

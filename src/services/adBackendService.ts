@@ -383,7 +383,7 @@ export async function requestAiFromBackend<TPayload extends Record<string, any>,
       error: {
         code: 'service_unavailable',
         message:
-          "AI backend serveri bilan bog'lanib bo'lmadi. Internetni tekshirib, birozdan so'ng qayta urinib ko'ring.",
+          "Backend serveriga ulanib bo'lmadi. Internet, server holati yoki ruxsat etilgan domen (CORS) sozlamalarini tekshirib, qayta urinib ko'ring.",
       },
     };
   }
