@@ -9,6 +9,7 @@ import dotenv from 'dotenv';
 import fs from 'fs';
 import path from 'path';
 import { pathToFileURL } from 'url';
+import { createHash } from 'node:crypto';
 import { requireFirebaseAuth, AuthenticatedRequest } from './authMiddleware.js';
 import {
   enforceQuotaAndGenerateAd,
@@ -59,6 +60,12 @@ import {
   validateCustomerRepliesInput,
   validateTodayNavigatorInput,
 } from './geminiService.js';
+
+try {
+  process.loadEnvFile('.env.local');
+} catch {
+  // .env.local is optional; environment variables and .env still apply.
+}
 
 dotenv.config();
 
@@ -585,6 +592,76 @@ export function createApp(deps?: AppDependencies) {
       });
     } catch (error: any) {
       return handleAiEndpointError(error, res, 'Today Navigator AI');
+    }
+  });
+
+  /**
+   * Protected route: POST /api/autocomplete-session
+   * Issues a short-lived Autocomplete browser session. The API key stays on the server.
+   */
+  app.post('/api/autocomplete-session', authGuard, async (req: AuthenticatedRequest, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+
+    const uid = req.user?.uid;
+    if (!uid) {
+      return res.status(401).json({ error: 'unauthenticated' });
+    }
+
+    const apiKey = (process.env.AUTOCOMPLETE_API_KEY || '').trim();
+    if (!apiKey) {
+      return res.status(503).json({ error: 'not_configured' });
+    }
+
+    const configuredOrigin = (
+      (process.env.AUTOCOMPLETE_WEBSITE_ORIGIN || '').trim() ||
+      (process.env.NODE_ENV !== 'production' ? 'http://localhost:3000' : '')
+    ).replace(/\/+$/, '');
+
+    const requestOrigin = (req.headers.origin || '').trim().replace(/\/+$/, '');
+    if (!configuredOrigin || requestOrigin !== configuredOrigin) {
+      return res.status(403).json({ error: 'forbidden' });
+    }
+
+    // Stable opaque user id: never an email or a value from the request body.
+    const userId = createHash('sha256').update(uid).digest('hex');
+
+    try {
+      const upstream = await fetch('https://autocomplete.dev/v1/browser-sessions', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ user_id: userId, origin: configuredOrigin }),
+        signal: AbortSignal.timeout(5000),
+        redirect: 'error',
+      });
+
+      if (!upstream.ok) {
+        console.error(`[AutocompleteSession] Upstream session request failed with status ${upstream.status}`);
+        return res.status(502).json({ error: 'upstream_error' });
+      }
+
+      const session = (await upstream.json()) as { token?: unknown; expires_at?: unknown; expires_in?: unknown };
+      if (typeof session?.token !== 'string' || typeof session?.expires_at !== 'number') {
+        return res.status(502).json({ error: 'upstream_error' });
+      }
+
+      const payload: { token: string; expires_at: number; expires_in?: number } = {
+        token: session.token,
+        expires_at: session.expires_at,
+      };
+      if (typeof session.expires_in === 'number') {
+        payload.expires_in = session.expires_in;
+      }
+
+      return res.status(200).json(payload);
+    } catch (error: any) {
+      if (error?.name === 'TimeoutError' || error?.name === 'AbortError') {
+        return res.status(504).json({ error: 'upstream_timeout' });
+      }
+      console.error('[AutocompleteSession] Upstream session request failed:', error?.name || 'Error');
+      return res.status(502).json({ error: 'upstream_error' });
     }
   });
 

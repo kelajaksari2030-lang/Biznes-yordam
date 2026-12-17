@@ -30,6 +30,10 @@ import { useAuth } from '../context/AuthContext';
 import { getUserCustomTemplates, saveCustomTemplate, deleteCustomTemplate } from '../services/firestore';
 import { requestCustomerRepliesFromBackend } from '../services/customerRepliesService';
 import { readScopedCache, writeScopedCache } from '../utils/userCache';
+import { createAutocompleteClient, type ChatMessage } from '@hyperwrite/autocomplete';
+import { Autocomplete } from '@hyperwrite/autocomplete/react';
+import { auth } from '../services/firebase';
+import { resolveBackendBaseUrl } from '../services/adBackendService';
 
 const DEFAULT_QUICK_VARIABLES: QuickVariables = {
   productName: 'Klassik soat',
@@ -81,6 +85,33 @@ export const CustomerReplies: React.FC = () => {
   const [aiModelUsed, setAiModelUsed] = useState<string | null>(null);
   const [copiedAiIndex, setCopiedAiIndex] = useState<number | null>(null);
   const [savedAiIndex, setSavedAiIndex] = useState<number | null>(null);
+  const [aiChatTurns, setAiChatTurns] = useState<ChatMessage[]>([]);
+
+  const autocompleteUserId = user?.uid ?? '';
+  const autocompleteClient = useMemo(
+    () =>
+      createAutocompleteClient({
+        baseUrl: 'https://autocomplete.dev',
+        getSession: async () => {
+          if (!autocompleteUserId) throw Error('signed out');
+          const idToken = await auth?.currentUser?.getIdToken();
+          if (!idToken) throw Error('signed out');
+          const r = await fetch(resolveBackendBaseUrl() + '/api/autocomplete-session', {
+            method: 'POST',
+            cache: 'no-store',
+            headers: { Authorization: `Bearer ${idToken}` },
+          });
+          if (!r.ok) throw Error('no session');
+          return r.json();
+        },
+      }),
+    [autocompleteUserId]
+  );
+
+  useEffect(() => {
+    void autocompleteClient.warmSession().catch(() => {});
+    return () => autocompleteClient.resetSession();
+  }, [autocompleteClient]);
 
   const saveTemplatesToStorage = (data: ReplyTemplate[]) => {
     if (user?.uid) {
@@ -94,6 +125,7 @@ export const CustomerReplies: React.FC = () => {
 
   // Synchronize custom templates from Firestore and scoped cache on user change
   useEffect(() => {
+    setAiChatTurns([]);
     if (!user) {
       setTemplates(INITIAL_REPLY_TEMPLATES);
       setVariables(DEFAULT_QUICK_VARIABLES);
@@ -325,9 +357,18 @@ export const CustomerReplies: React.FC = () => {
       if (response.error) {
         setAiError(response.error.message);
       } else if (response.data?.data?.replies) {
-        setAiSuggestions(response.data.data.replies);
+        const replies = response.data.data.replies;
+        setAiSuggestions(replies);
         setAiModelUsed(response.data.model || null);
         updateDailyUsageCount(response.data.adCount);
+        // Completed turns only, never the draft. Keep the recent history small.
+        setAiChatTurns((prev) =>
+          [
+            ...prev,
+            { role: 'user', content: aiCustomerMessage.trim() },
+            { role: 'assistant', content: replies.map((r) => r.replyText).join('\n\n') },
+          ].slice(-10) as ChatMessage[]
+        );
       }
     } catch (err: any) {
       setAiError(err?.message || "Server bilan bog'lanishda xatolik yuz berdi.");
@@ -567,17 +608,26 @@ export const CustomerReplies: React.FC = () => {
               <label className="block text-xs font-semibold text-[#112521] mb-1">
                 Mijoz xabari / savoli <span className="text-[#A64B3D]">*</span>
               </label>
-              <textarea
-                rows={2}
-                required
+              <Autocomplete
                 value={aiCustomerMessage}
-                onChange={(e) => {
-                  setAiCustomerMessage(e.target.value);
-                  if (aiError) setAiError(null);
-                }}
-                placeholder="Masalan: Assalomu alaykum, bu soatning narxi biroz qimmat emasmi? Andijonga necha kunda yetib boradi?"
-                className="w-full p-3 text-xs rounded-xl input-warm leading-relaxed"
-              />
+                onValueChange={setAiCustomerMessage}
+                contextKey={`${autocompleteUserId}:customer-replies`}
+                messages={aiChatTurns}
+                getSuggestions={autocompleteClient.getSuggestions}
+                getAvailability={autocompleteClient.getAvailability}
+              >
+                <textarea
+                  rows={2}
+                  required
+                  value={aiCustomerMessage}
+                  onChange={(e) => {
+                    setAiCustomerMessage(e.target.value);
+                    if (aiError) setAiError(null);
+                  }}
+                  placeholder="Masalan: Assalomu alaykum, bu soatning narxi biroz qimmat emasmi? Andijonga necha kunda yetib boradi?"
+                  className="w-full p-3 text-xs rounded-xl input-warm leading-relaxed"
+                />
+              </Autocomplete>
             </div>
 
             <div className="lg:col-span-4 space-y-2.5">
