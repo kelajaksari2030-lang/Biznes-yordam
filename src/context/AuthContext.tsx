@@ -9,8 +9,9 @@ import {
   restoreLoginReturnTarget,
 } from '../services/googleAuth';
 import { syncUserProfile, getTodayAdUsage } from '../services/firestore';
-import { PLANS, PlanEntitlements, ADMIN_PLAN, isAdminUser, SimulatedTier } from '../config/plans';
+import { PlanEntitlements, isAdminUser, SimulatedTier } from '../config/plans';
 import { UserProfile, DailyUsageDoc } from '../types/firestore';
+import { resolveEffectivePlan } from '../utils/subscriptionAuthorization';
 import { clearAllUserBusinessCaches, clearLegacyUnscopedCaches } from '../utils/userCache';
 
 interface AuthContextType {
@@ -74,18 +75,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const isAdmin = isAdminClaim;
 
   // Authoritatively derive current/effective plan.
-  // Non-admin users are strictly locked to Firestore profile.
+  // Non-admin users are strictly locked to Firestore profile and must pass the
+  // same active + future expiry check as the backend; otherwise they resolve to Free.
   // Verified Admin can test Free/Pro/Ultra UI & limit states via simulatedTier without changing Firestore data.
-  const currentPlan: PlanEntitlements = (isAdmin && simulatedTier !== 'admin' && PLANS[simulatedTier])
-    ? PLANS[simulatedTier]
-    : isAdmin
-      ? ADMIN_PLAN
-      : (userProfile?.currentPlan && PLANS[userProfile.currentPlan])
-        ? PLANS[userProfile.currentPlan]
-        : PLANS.free;
+  const currentPlan: PlanEntitlements = resolveEffectivePlan(userProfile, {
+    isAdmin,
+    simulatedTier,
+  });
 
-  const isPro = (isAdmin && simulatedTier === 'admin') || currentPlan.id === 'pro' || currentPlan.id === 'ultra';
-  const isUltra = (isAdmin && simulatedTier === 'admin') || currentPlan.id === 'ultra';
+  const isPro = currentPlan.id === 'pro' || currentPlan.id === 'ultra' || currentPlan.id === 'admin';
+  const isUltra = currentPlan.id === 'ultra' || currentPlan.id === 'admin';
 
   const loadUserData = useCallback(async (firebaseUser: User) => {
     try {
