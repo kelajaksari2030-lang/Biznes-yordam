@@ -1,6 +1,13 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
-import { User, signInWithPopup, signOut as fbSignOut, onAuthStateChanged } from 'firebase/auth';
+import { User, signOut as fbSignOut, onAuthStateChanged, browserPopupRedirectResolver } from 'firebase/auth';
 import { auth, googleProvider, isConfigured, checkFirebaseStatus, FirebaseConfigStatus } from '../services/firebase';
+import {
+  completeGoogleRedirectSignIn,
+  createGoogleSignInCoordinator,
+  mapGoogleAuthError,
+  rememberLoginReturnTarget,
+  restoreLoginReturnTarget,
+} from '../services/googleAuth';
 import { syncUserProfile, getTodayAdUsage } from '../services/firestore';
 import { PLANS, PlanEntitlements, ADMIN_PLAN, isAdminUser, SimulatedTier } from '../config/plans';
 import { UserProfile, DailyUsageDoc } from '../types/firestore';
@@ -38,6 +45,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [authError, setAuthError] = useState<string | null>(null);
   const [isAdminClaim, setIsAdminClaim] = useState<boolean>(false);
   const lastUidRef = useRef<string | null>(null);
+  const signInCoordinatorRef = useRef<ReturnType<typeof createGoogleSignInCoordinator> | null>(null);
 
   const [simulatedTier, setSimulatedTierState] = useState<SimulatedTier>(() => {
     try {
@@ -104,6 +112,31 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return;
     }
 
+    let active = true;
+    let authSettled = false;
+    let redirectSettled = false;
+
+    const finishLoadingIfReady = () => {
+      if (active && authSettled && redirectSettled) {
+        setLoading(false);
+      }
+    };
+
+    // Process a returning signInWithRedirect result and restore the previous app page.
+    completeGoogleRedirectSignIn({
+      auth,
+      resolver: browserPopupRedirectResolver,
+      restoreReturnPath: () => restoreLoginReturnTarget(),
+    })
+      .catch((error) => {
+        console.error('Google redirect sign-in error:', error);
+        if (active) setAuthError(mapGoogleAuthError(error));
+      })
+      .finally(() => {
+        redirectSettled = true;
+        finishLoadingIfReady();
+      });
+
     const unsubscribe = onAuthStateChanged(
       auth,
       async (currentUser) => {
@@ -134,16 +167,22 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           setUserProfile(null);
           setDailyUsage(null);
         }
-        setLoading(false);
+        authSettled = true;
+        finishLoadingIfReady();
       },
       (error) => {
         console.error('Firebase Auth state error:', error);
-        setAuthError(error.message);
-        setLoading(false);
+        setAuthError(mapGoogleAuthError(error));
+        authSettled = true;
+        redirectSettled = true;
+        finishLoadingIfReady();
       }
     );
 
-    return () => unsubscribe();
+    return () => {
+      active = false;
+      unsubscribe();
+    };
   }, [loadUserData]);
 
   const signInWithGoogle = async () => {
@@ -156,32 +195,23 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return;
     }
 
+    if (!signInCoordinatorRef.current) {
+      signInCoordinatorRef.current = createGoogleSignInCoordinator({
+        auth,
+        provider: googleProvider,
+        resolver: browserPopupRedirectResolver,
+        rememberReturnPath: () => rememberLoginReturnTarget(),
+      });
+    }
+
     try {
       setLoading(true);
-      await signInWithPopup(auth, googleProvider);
-      // onAuthStateChanged handles user state & profile sync
+      await signInCoordinatorRef.current.signIn();
+      // Popup flow: onAuthStateChanged handles user state & profile sync.
+      // Redirect flow: page navigates away and the redirect result is handled on return.
     } catch (error: any) {
       console.error('Google Sign-in error:', error);
-      const code = error?.code || '';
-      const msg = error?.message || '';
-
-      if (code === 'auth/popup-closed-by-user') {
-        setAuthError('Kirish oynasi yopildi. Qaytadan urinib ko\'ring.');
-      } else if (code === 'auth/popup-blocked') {
-        setAuthError('Brauzeringiz pop-up oynasini blokladi. Iltimos, brauzer sozlamalarida pop-up oynalarga ruxsat bering.');
-      } else if (code === 'auth/configuration-not-found' || code === 'auth/operation-not-allowed') {
-        setAuthError('Firebase konsolida Google provayderi yoqilmagan. Iltimos, Firebase Console -> Authentication -> Sign-in method bo\'limida Google provayderini faollashtiring.');
-      } else if (code === 'auth/api-key-not-valid' || msg.includes('api-key-not-valid')) {
-        setAuthError('Firebase API kaliti yaroqsiz yoki cheklangan. Iltimos, Firebase Console -> Project settings bo\'limidan haqiqiy Web API Key oling.');
-      } else if (code === 'auth/unauthorized-domain' || msg.includes('unauthorized-domain')) {
-        setAuthError('Ushbu domen Firebase Authorized Domains ro\'yxatida mavjud emas. Iltimos, Firebase Console -> Authentication -> Settings bo\'limiga domeningizni qo\'shing.');
-      } else if (code === 'auth/network-request-failed' || msg.includes('network-request-failed')) {
-        setAuthError('Tarmoq ulanishida xatolik yuz berdi. Iltimos, internet ulanishingizni va brauzer blokrovchilarini (AdBlock) tekshiring.');
-      } else if (code === 'auth/invalid-continue-uri' || msg.includes('invalid-continue-uri')) {
-        setAuthError('Firebase Authentication: continue-uri (qaytish manzili) yaroqsiz yoki Firebase Console -> Authentication -> Settings -> Authorized domains ro\'yxatiga kiritilmagan. Iltimos, domenni Authorized domains ro\'yxatiga qo\'shing.');
-      } else {
-        setAuthError(msg || 'Google orqali kirishda xatolik yuz berdi.');
-      }
+      setAuthError(mapGoogleAuthError(error));
     } finally {
       setLoading(false);
     }
