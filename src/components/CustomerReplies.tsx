@@ -94,9 +94,11 @@ export const CustomerReplies: React.FC = () => {
         baseUrl: 'https://autocomplete.dev',
         getSession: async () => {
           if (!autocompleteUserId) throw Error('signed out');
+          const backendBaseUrl = resolveBackendBaseUrl();
+          if (!backendBaseUrl) throw Error('no backend');
           const idToken = await auth?.currentUser?.getIdToken();
           if (!idToken) throw Error('signed out');
-          const r = await fetch(resolveBackendBaseUrl() + '/api/autocomplete-session', {
+          const r = await fetch(backendBaseUrl + '/api/autocomplete-session', {
             method: 'POST',
             cache: 'no-store',
             headers: { Authorization: `Bearer ${idToken}` },
@@ -109,9 +111,10 @@ export const CustomerReplies: React.FC = () => {
   );
 
   useEffect(() => {
+    if (!autocompleteUserId) return;
     void autocompleteClient.warmSession().catch(() => {});
     return () => autocompleteClient.resetSession();
-  }, [autocompleteClient]);
+  }, [autocompleteClient, autocompleteUserId]);
 
   const saveTemplatesToStorage = (data: ReplyTemplate[]) => {
     if (user?.uid) {
@@ -611,6 +614,7 @@ export const CustomerReplies: React.FC = () => {
               <Autocomplete
                 value={aiCustomerMessage}
                 onValueChange={setAiCustomerMessage}
+                enabled={!!autocompleteUserId}
                 contextKey={`${autocompleteUserId}:customer-replies`}
                 messages={aiChatTurns}
                 getSuggestions={autocompleteClient.getSuggestions}

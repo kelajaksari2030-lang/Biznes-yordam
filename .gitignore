@@ -11,3 +11,8 @@ lib/
 .aistudio/
 backups/
 *.bak
+/.autocomplete/setup-session.json
+/.autocomplete/setup-report.lock
+/.autocomplete/setup-report-staging/
+/.autocomplete/setup-queue.json
+/.env.local

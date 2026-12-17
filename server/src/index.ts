@@ -595,6 +595,28 @@ export function createApp(deps?: AppDependencies) {
     }
   });
 
+  // Simple in-memory limit for session minting: max 30 requests per user per minute.
+  const autocompleteSessionHits = new Map<string, { count: number; resetAt: number }>();
+  const AUTOCONNECT_SESSION_LIMIT = 30;
+  const AUTOCONNECT_SESSION_WINDOW_MS = 60_000;
+
+  function consumeAutocompleteSessionLimit(uid: string): boolean {
+    const nowMs = Date.now();
+    if (autocompleteSessionHits.size > 1000) {
+      for (const [key, entry] of autocompleteSessionHits) {
+        if (entry.resetAt <= nowMs) autocompleteSessionHits.delete(key);
+      }
+    }
+    const entry = autocompleteSessionHits.get(uid);
+    if (!entry || entry.resetAt <= nowMs) {
+      autocompleteSessionHits.set(uid, { count: 1, resetAt: nowMs + AUTOCONNECT_SESSION_WINDOW_MS });
+      return true;
+    }
+    if (entry.count >= AUTOCONNECT_SESSION_LIMIT) return false;
+    entry.count += 1;
+    return true;
+  }
+
   /**
    * Protected route: POST /api/autocomplete-session
    * Issues a short-lived Autocomplete browser session. The API key stays on the server.
@@ -605,6 +627,10 @@ export function createApp(deps?: AppDependencies) {
     const uid = req.user?.uid;
     if (!uid) {
       return res.status(401).json({ error: 'unauthenticated' });
+    }
+
+    if (!consumeAutocompleteSessionLimit(uid)) {
+      return res.status(429).json({ error: 'rate_limited' });
     }
 
     const apiKey = (process.env.AUTOCOMPLETE_API_KEY || '').trim();
@@ -624,6 +650,7 @@ export function createApp(deps?: AppDependencies) {
 
     // Stable opaque user id: never an email or a value from the request body.
     const userId = createHash('sha256').update(uid).digest('hex');
+    const startedAt = Date.now();
 
     try {
       const upstream = await fetch('https://autocomplete.dev/v1/browser-sessions', {
@@ -637,13 +664,27 @@ export function createApp(deps?: AppDependencies) {
         redirect: 'error',
       });
 
+      if (upstream.status === 429) {
+        const retryAfter = upstream.headers.get('retry-after');
+        if (retryAfter && /^\d+$/.test(retryAfter.trim())) {
+          res.setHeader('Retry-After', retryAfter.trim());
+        }
+        return res.status(429).json({ error: 'rate_limited' });
+      }
+
       if (!upstream.ok) {
         console.error(`[AutocompleteSession] Upstream session request failed with status ${upstream.status}`);
         return res.status(502).json({ error: 'upstream_error' });
       }
 
       const session = (await upstream.json()) as { token?: unknown; expires_at?: unknown; expires_in?: unknown };
-      if (typeof session?.token !== 'string' || typeof session?.expires_at !== 'number') {
+      if (
+        typeof session?.token !== 'string' ||
+        !session.token.trim() ||
+        typeof session?.expires_at !== 'number' ||
+        !Number.isFinite(session.expires_at) ||
+        session.expires_at <= 0
+      ) {
         return res.status(502).json({ error: 'upstream_error' });
       }
 
@@ -651,8 +692,9 @@ export function createApp(deps?: AppDependencies) {
         token: session.token,
         expires_at: session.expires_at,
       };
-      if (typeof session.expires_in === 'number') {
-        payload.expires_in = session.expires_in;
+      if (typeof session.expires_in === 'number' && Number.isFinite(session.expires_in) && session.expires_in > 0) {
+        const transitSeconds = (Date.now() - startedAt) / 1000;
+        payload.expires_in = Math.max(0, Math.floor(session.expires_in - transitSeconds));
       }
 
       return res.status(200).json(payload);
