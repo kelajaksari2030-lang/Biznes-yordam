@@ -9,6 +9,7 @@ import {
   generateAdWithGemini,
   GeminiCallOptions,
 } from './geminiService.js';
+import { resolveActivePaidPlan } from './subscriptionAuthorization.js';
 
 export const TIMEZONE = 'Asia/Tashkent';
 
@@ -68,6 +69,7 @@ export interface QuotaStoreTransaction {
     email?: string;
     currentPlan?: string;
     subscriptionStatus?: string;
+    planExpiresAt?: unknown;
   } | null>;
   getUsage(userId: string, usageDateKey: string): Promise<{ adCount?: number } | null>;
   setUsage(userId: string, usageDateKey: string, adCount: number, nowIso: string): Promise<void>;
@@ -153,13 +155,15 @@ export async function reserveAiQuota(
       userPlan = 'ultra';
       limit = 999999;
     } else if (profile) {
-      const plan = profile.currentPlan;
+      const activePaidPlan = resolveActivePaidPlan(
+        profile.currentPlan,
+        profile.subscriptionStatus,
+        profile.planExpiresAt,
+        now
+      );
 
-      if (
-        (plan === 'pro' || plan === 'ultra') &&
-        profile.subscriptionStatus !== 'expired'
-      ) {
-        userPlan = plan;
+      if (activePaidPlan) {
+        userPlan = activePaidPlan;
         limit = PLAN_DAILY_LIMITS[userPlan];
       }
     }

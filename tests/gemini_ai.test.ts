@@ -38,7 +38,7 @@ import {
 } from '../server/src/quotaService.js';
 
 class InMemoryQuotaStore implements QuotaStore {
-  public users = new Map<string, { email?: string; currentPlan?: string; subscriptionStatus?: string }>();
+  public users = new Map<string, { email?: string; currentPlan?: string; subscriptionStatus?: string; planExpiresAt?: unknown }>();
   public usage = new Map<string, { adCount: number; lastGeneratedAt: string }>();
   private lock: Promise<void> = Promise.resolve();
 
@@ -438,7 +438,11 @@ async function runTests() {
   // --- 3. Successful structured JSON responses across all 5 endpoints ---
   {
     const quotaStore = new InMemoryQuotaStore();
-    quotaStore.users.set('pro_user_1', { currentPlan: 'pro', subscriptionStatus: 'active' });
+    quotaStore.users.set('pro_user_1', {
+      currentPlan: 'pro',
+      subscriptionStatus: 'active',
+      planExpiresAt: '2099-01-01T00:00:00.000Z',
+    });
 
     const app = createApp({
       authMiddleware: makeTestAuthMiddleware(),
@@ -737,8 +741,27 @@ async function runTests() {
     const today = getTashkentDateKey();
 
     quotaStore.users.set('q_free', { currentPlan: 'free', subscriptionStatus: 'active' });
-    quotaStore.users.set('q_pro', { currentPlan: 'pro', subscriptionStatus: 'active' });
-    quotaStore.users.set('q_ultra', { currentPlan: 'ultra', subscriptionStatus: 'active' });
+    quotaStore.users.set('q_pro', {
+      currentPlan: 'pro',
+      subscriptionStatus: 'active',
+      planExpiresAt: '2099-01-01T00:00:00.000Z',
+    });
+    quotaStore.users.set('q_ultra', {
+      currentPlan: 'ultra',
+      subscriptionStatus: 'active',
+      planExpiresAt: '2099-01-01T00:00:00.000Z',
+    });
+    quotaStore.users.set('q_expired_pro', {
+      currentPlan: 'pro',
+      subscriptionStatus: 'active',
+      planExpiresAt: '2020-01-01T00:00:00.000Z',
+    });
+    quotaStore.users.set('q_pending_ultra', {
+      currentPlan: 'ultra',
+      subscriptionStatus: 'pending',
+      planExpiresAt: '2099-01-01T00:00:00.000Z',
+    });
+    quotaStore.users.set('q_no_expiry_pro', { currentPlan: 'pro', subscriptionStatus: 'active' });
     quotaStore.users.set('q_admin', {
       currentPlan: 'free',
       subscriptionStatus: 'active',
@@ -805,6 +828,60 @@ async function runTests() {
         body: JSON.stringify({ productName: 'Soat' }),
       });
       assert(ultra200.status === 200 && ultra201.status === 429, 'Ultra tier enforces 200/day limit (200th 200, 201st 429)');
+
+      // Expired Pro with status "active" must fall back to Free (5/day)
+      quotaStore.usage.set(`q_expired_pro/${today}`, { adCount: 4, lastGeneratedAt: new Date().toISOString() });
+      const expired5 = await fetch(`${baseUrl}/api/generate-ad`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer q_expired_pro' },
+        body: JSON.stringify({ productName: 'Soat' }),
+      });
+      const expired5Json: any = await expired5.json();
+      const expired6 = await fetch(`${baseUrl}/api/generate-ad`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer q_expired_pro' },
+        body: JSON.stringify({ productName: 'Soat' }),
+      });
+      assert(
+        expired5.status === 200 && expired5Json.dailyLimit === 5 && expired6.status === 429,
+        'Expired Pro with status "active" gets Free limit (5/day)'
+      );
+
+      // Pending Ultra must fall back to Free
+      quotaStore.usage.set(`q_pending_ultra/${today}`, { adCount: 4, lastGeneratedAt: new Date().toISOString() });
+      const pending5 = await fetch(`${baseUrl}/api/generate-ad`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer q_pending_ultra' },
+        body: JSON.stringify({ productName: 'Soat' }),
+      });
+      const pending5Json: any = await pending5.json();
+      const pending6 = await fetch(`${baseUrl}/api/generate-ad`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer q_pending_ultra' },
+        body: JSON.stringify({ productName: 'Soat' }),
+      });
+      assert(
+        pending5.status === 200 && pending5Json.dailyLimit === 5 && pending6.status === 429,
+        'Pending Ultra gets Free limit (5/day)'
+      );
+
+      // Pro without expiry must fall back to Free
+      quotaStore.usage.set(`q_no_expiry_pro/${today}`, { adCount: 4, lastGeneratedAt: new Date().toISOString() });
+      const noExpiry5 = await fetch(`${baseUrl}/api/generate-ad`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer q_no_expiry_pro' },
+        body: JSON.stringify({ productName: 'Soat' }),
+      });
+      const noExpiry5Json: any = await noExpiry5.json();
+      const noExpiry6 = await fetch(`${baseUrl}/api/generate-ad`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer q_no_expiry_pro' },
+        body: JSON.stringify({ productName: 'Soat' }),
+      });
+      assert(
+        noExpiry5.status === 200 && noExpiry5Json.dailyLimit === 5 && noExpiry6.status === 429,
+        'Pro without planExpiresAt gets Free limit (5/day)'
+      );
 
       // Admin bypasses free limit (6th succeeds with dailyLimit: 999999)
       quotaStore.usage.set(`q_admin/${today}`, { adCount: 10, lastGeneratedAt: new Date().toISOString() });
