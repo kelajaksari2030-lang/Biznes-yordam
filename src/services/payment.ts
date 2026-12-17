@@ -4,13 +4,10 @@
  */
 
 import { User } from 'firebase/auth';
+import { BACKEND_URL_NOT_CONFIGURED_MESSAGE, resolveBackendBaseUrl } from './backendConfig';
 
 export function getBackendBaseUrl(): string {
-  const configured = (import.meta.env.VITE_BACKEND_API_URL || '').trim().replace(/\/+$/, '');
-  if (configured && configured !== 'undefined' && configured !== 'null') {
-    return configured;
-  }
-  return 'http://localhost:10000';
+  return resolveBackendBaseUrl();
 }
 
 export async function initiateClickPayment(
@@ -19,6 +16,9 @@ export async function initiateClickPayment(
   user?: User | null
 ): Promise<{ paymentUrl: string; orderId: string }> {
   const baseUrl = getBackendBaseUrl();
+  if (!baseUrl) {
+    throw new Error(BACKEND_URL_NOT_CONFIGURED_MESSAGE);
+  }
   const endpoint = `${baseUrl}/api/payment/click/create-order`;
 
   const makeRequest = async (authToken: string) => {

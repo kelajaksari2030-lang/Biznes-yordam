@@ -77,10 +77,28 @@ Brauzerda `https://sizning-servisingiz.onrender.com/health` manziliga kiring —
 Frontend loyihangizning `.env` fayliga (yoki hosting muhitiga) Render bergan havolani qo'shing:
 
 ```env
-VITE_BACKEND_API_URL=https://sizning-servisingiz.onrender.com
+VITE_BACKEND_API_URL=https://biznes-yordam.onrender.com
 ```
 
-Shundan so'ng frontenddagi "Reklama matnini yaratish" tugmasi avtomatik tarzda Render serveringiz orqali xavfsiz kvotani tekshirib matnlarni yaratadi.
+Bu qiymat hozirgi production frontend bundle'ida ishlatilgan manzil. `VITE_` prefiksli o'zgaruvchilar **build vaqtida** kodga yoziladi: qiymatni o'zgartirsangiz, saytni qayta build/deploy qilish shart. Backend URL bo'lmasa, ilova taxminiy manzil ishlatmaydi va foydalanuvchiga tushunarli xato ko'rsatadi.
+
+Shundan so'ng frontenddagi AI modullari (Reklama generatori, AI Lab, Customer Replies, Business Diagnostics, Today Navigator) Render serveringiz orqali xavfsiz kvotani tekshirib javob oladi.
+
+### Cloudflare Pages / Workers build environment
+
+Cloudflare Pages (yoki `wrangler deploy` bilan Workers) loyihasida **Settings → Environment variables** bo'limida build vaqti uchun quyidagilarni kiriting:
+
+| O'zgaruvchi | Qiymat | Majburiymi? |
+| :--- | :--- | :--- |
+| `VITE_BACKEND_API_URL` | `https://biznes-yordam.onrender.com` | Ha |
+| `VITE_FIREBASE_API_KEY` | Firebase Web API key | Ha (yoki `firebase-applet-config.json` ishlatiladi) |
+| `VITE_FIREBASE_APP_ID` | Firebase Web App ID | Ha (yoki json fallback) |
+| `VITE_FIREBASE_MESSAGING_SENDER_ID` | Sender ID | Ha (yoki json fallback) |
+
+Muhim: `GEMINI_API_KEY`, `FIREBASE_SERVICE_ACCOUNT_KEY`, `AUTOCOMPLETE_API_KEY` kabi maxfiy kalitlarni Cloudflare build environment'ga **qo'ymang**. Ular faqat Render backend'da turadi.
+
+Render tomonda esa `CORS_ORIGIN` ichida frontend production origin'i bo'lishi kerak:
+`https://biznes-yordam.aslamboy927.workers.dev` (vergul bilan ajratib localhost originlarini ham qo'shish mumkin).
 
 ---
 

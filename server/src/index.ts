@@ -136,7 +136,7 @@ function handleAiEndpointError(error: any, res: Response, contextLabel: string) 
 
 // Used only when CORS_ORIGIN is not set. Never fall back to an open wildcard.
 const DEFAULT_CORS_ORIGINS = [
-  'https://biznesyordam-58j9.onrender.com',
+  'https://biznes-yordam.aslamboy927.workers.dev',
   'http://localhost:3000',
   'http://127.0.0.1:3000',
 ];
@@ -705,6 +705,31 @@ export function createApp(deps?: AppDependencies) {
       console.error('[AutocompleteSession] Upstream session request failed:', error?.name || 'Error');
       return res.status(502).json({ error: 'upstream_error' });
     }
+  });
+
+  // JSON error handler for malformed or oversized request bodies.
+  app.use((err: any, _req: Request, res: Response, next: NextFunction) => {
+    if (res.headersSent) return next(err);
+    if (err?.type === 'entity.parse.failed') {
+      return res.status(400).json({
+        success: false,
+        error: 'invalid_json',
+        message: "So'rov matni noto'g'ri JSON formatda.",
+      });
+    }
+    if (err?.type === 'entity.too.large') {
+      return res.status(413).json({
+        success: false,
+        error: 'payload_too_large',
+        message: "So'rov hajmi ruxsat etilgan chegaradan katta.",
+      });
+    }
+    console.error('[unhandled error]', err?.message || err);
+    return res.status(500).json({
+      success: false,
+      error: 'internal',
+      message: "Serverda xatolik yuz berdi. Iltimos, keyinroq qayta urinib ko'ring.",
+    });
   });
 
   // 404 catch-all handler (registered strictly after /health and all API routes)

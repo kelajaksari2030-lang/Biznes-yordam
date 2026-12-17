@@ -14,6 +14,12 @@
 import { httpsCallable } from 'firebase/functions';
 import { functions, auth } from './firebase';
 import { AdFormData } from '../types';
+import {
+  BACKEND_URL_NOT_CONFIGURED_MESSAGE,
+  getConfiguredBackendUrl,
+  normalizeBackendBaseUrl,
+  resolveBackendBaseUrl as resolveSharedBackendBaseUrl,
+} from './backendConfig';
 
 export interface BackendQuotaMeta {
   adCount: number;
@@ -62,24 +68,11 @@ export interface BackendAdError {
   };
 }
 
-// Render backend URL (e.g., https://biznesyordam-backend.onrender.com)
-export const RENDER_BACKEND_URL: string = (() => {
-  const raw = (import.meta.env?.VITE_BACKEND_API_URL || '').trim().replace(/\/+$/, '');
-  if (raw === 'undefined' || raw === 'null') return '';
-  return raw;
-})();
+// Configured builder URL from VITE_BACKEND_API_URL (empty when missing/invalid).
+export const RENDER_BACKEND_URL: string = normalizeBackendBaseUrl(getConfiguredBackendUrl());
 
 export function resolveBackendBaseUrl(): string {
-  if (RENDER_BACKEND_URL) {
-    return RENDER_BACKEND_URL;
-  }
-  if (typeof window !== 'undefined') {
-    const host = window.location?.hostname;
-    if (host === 'localhost' || host === '127.0.0.1') {
-      return 'http://localhost:10000';
-    }
-  }
-  return '';
+  return resolveSharedBackendBaseUrl(RENDER_BACKEND_URL);
 }
 
 /**
@@ -161,20 +154,110 @@ function mapHttpErrorJson(status: number, json: any): BackendAdError {
     };
   }
 
+  if (status === 401) {
+    return {
+      code: 'unauthenticated',
+      message: json?.message || "Tizimga kirish muddati tugagan. Qaytadan kiring.",
+    };
+  }
+
+  if (status === 403) {
+    return {
+      code: 'service_unavailable',
+      message:
+        json?.message ||
+        "Server bu so'rovga ruxsat bermadi. Iltimos, administratorga murojaat qiling.",
+    };
+  }
+
+  if (status === 404) {
+    return {
+      code: 'service_unavailable',
+      message:
+        "AI xizmati topilmadi. Backend server yangilanmagan yoki manzil noto'g'ri bo'lishi mumkin.",
+    };
+  }
+
+  if (json?.error === 'gemini_upstream_error' || status === 503) {
+    return {
+      code: 'gemini_upstream_error',
+      message:
+        json?.message || "AI xizmati hozir band. Iltimos, biroz kutib, qayta urinib ko'ring.",
+    };
+  }
+
+  if (status >= 500) {
+    return {
+      code: 'service_unavailable',
+      message:
+        "Backend serverda vaqtincha xatolik yuz berdi. Iltimos, keyinroq qayta urinib ko'ring.",
+    };
+  }
+
   return {
     code: 'unknown',
     message: json?.message || `Server xatosi (${status})`,
   };
 }
 
+export interface BackendRequestOptions {
+  /** Override the resolved backend base URL (used by tests). */
+  baseUrl?: string;
+  /** Per-attempt timeout in milliseconds (default: 90000). */
+  timeoutMs?: number;
+  /** Delay before retrying a failed network request (default: 2500). */
+  retryDelayMs?: number;
+  /** Delay before showing the cold-start status message (default: 3500). */
+  statusDelayMs?: number;
+}
+
 /**
  * Generic helper to call any Express AI endpoint with Firebase Auth ID token,
  * cold-start retry, and 401 token refresh.
  */
+function isTimeoutError(err: any): boolean {
+  return err?.name === 'AbortError' || err?.name === 'TimeoutError';
+}
+
+/**
+ * Sends one POST request with its own timeout and parses JSON safely.
+ * A fresh AbortController is created for every attempt, including retries.
+ */
+async function postJsonWithTimeout(
+  endpoint: string,
+  idToken: string,
+  payload: unknown,
+  timeoutMs: number
+): Promise<{ response: Response; json: any }> {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify(payload),
+      signal: controller.signal,
+    });
+    let json: any = {};
+    try {
+      json = await response.json();
+    } catch {
+      json = {};
+    }
+    return { response, json };
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
 export async function requestAiFromBackend<TPayload extends Record<string, any>, TResponse>(
   path: string,
   payload: TPayload,
-  onStatusMessage?: (status: string) => void
+  onStatusMessage?: (status: string) => void,
+  options?: BackendRequestOptions
 ): Promise<{ data?: TResponse; error?: BackendAdError }> {
   const currentUser = auth?.currentUser;
   if (!currentUser) {
@@ -186,16 +269,21 @@ export async function requestAiFromBackend<TPayload extends Record<string, any>,
     };
   }
 
-  const baseUrl = resolveBackendBaseUrl();
+  const baseUrl = options?.baseUrl
+    ? normalizeBackendBaseUrl(options.baseUrl)
+    : resolveBackendBaseUrl();
   if (!baseUrl) {
     return {
       error: {
         code: 'service_unavailable',
-        message:
-          "AI backend server manzili sozlanmagan (VITE_BACKEND_API_URL). Mahalliy rejimda yoki server ulangandan keyin foydalaning.",
+        message: BACKEND_URL_NOT_CONFIGURED_MESSAGE,
       },
     };
   }
+
+  const timeoutMs = options?.timeoutMs ?? 90000;
+  const retryDelayMs = options?.retryDelayMs ?? 2500;
+  const statusDelayMs = options?.statusDelayMs ?? 3500;
 
   let idToken: string;
   try {
@@ -219,52 +307,25 @@ export async function requestAiFromBackend<TPayload extends Record<string, any>,
         "Server javobi kutilmoqda (bepul server uyqudan uyg'onayotgan bo'lishi mumkin)..."
       );
     }
-  }, 3500);
+  }, statusDelayMs);
 
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 90000);
-
-  let response: Response;
   try {
+    let firstResult: { response: Response; json: any };
     try {
-      response = await fetch(endpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${idToken}`,
-        },
-        body: JSON.stringify(payload),
-        signal: controller.signal,
-      });
+      firstResult = await postJsonWithTimeout(endpoint, idToken, payload, timeoutMs);
     } catch (firstFetchErr: any) {
-      if (firstFetchErr.name !== 'AbortError') {
-        if (onStatusMessage) {
-          onStatusMessage("Backend serveri bilan qayta bog'lanilmoqda...");
-        }
-        await new Promise((resolve) => setTimeout(resolve, 2500));
-        response = await fetch(endpoint, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${idToken}`,
-          },
-          body: JSON.stringify(payload),
-          signal: controller.signal,
-        });
-      } else {
+      if (isTimeoutError(firstFetchErr)) {
         throw firstFetchErr;
       }
+      if (onStatusMessage) {
+        onStatusMessage("Backend serveri bilan qayta bog'lanilmoqda...");
+      }
+      await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
+      firstResult = await postJsonWithTimeout(endpoint, idToken, payload, timeoutMs);
     }
 
     clearTimeout(sleepTimer);
-    clearTimeout(timeoutId);
-
-    let json: any = {};
-    try {
-      json = await response.json();
-    } catch {
-      json = {};
-    }
+    const { response, json } = firstResult;
 
     if (response.ok && json?.success) {
       return { data: json as TResponse };
@@ -273,32 +334,25 @@ export async function requestAiFromBackend<TPayload extends Record<string, any>,
     if (response.status === 401) {
       try {
         const freshToken = await currentUser.getIdToken(true);
-        const retryResponse = await fetch(endpoint, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${freshToken}`,
-          },
-          body: JSON.stringify(payload),
-          signal: controller.signal,
-        });
-        let retryJson: any = {};
-        try {
-          retryJson = await retryResponse.json();
-        } catch {
-          retryJson = {};
+        const retryResult = await postJsonWithTimeout(endpoint, freshToken, payload, timeoutMs);
+        if (retryResult.response.ok && retryResult.json?.success) {
+          return { data: retryResult.json as TResponse };
         }
-
-        if (retryResponse.ok && retryJson?.success) {
-          return { data: retryJson as TResponse };
+        if (retryResult.response.status !== 401) {
+          return { error: mapHttpErrorJson(retryResult.response.status, retryResult.json) };
         }
-        if (retryResponse.status !== 401) {
-          return { error: mapHttpErrorJson(retryResponse.status, retryJson) };
+        if (retryResult.json?.message) {
+          json.message = retryResult.json.message;
         }
-        if (retryJson?.message) {
-          json.message = retryJson.message;
+      } catch (refreshErr: any) {
+        if (isTimeoutError(refreshErr)) {
+          return {
+            error: {
+              code: 'gemini_timeout',
+              message: "Serverdan javob kutish vaqti tugadi. Birozdan so'ng qayta urinib ko'ring.",
+            },
+          };
         }
-      } catch (refreshErr) {
         console.error('Failed to retry with fresh token:', refreshErr);
       }
 
@@ -313,11 +367,9 @@ export async function requestAiFromBackend<TPayload extends Record<string, any>,
     return { error: mapHttpErrorJson(response.status, json) };
   } catch (err: any) {
     clearTimeout(sleepTimer);
-    clearTimeout(timeoutId);
-
     console.error(`Fetch to AI endpoint ${endpoint} failed:`, err);
 
-    if (err.name === 'AbortError') {
+    if (isTimeoutError(err)) {
       return {
         error: {
           code: 'gemini_timeout',
@@ -331,8 +383,7 @@ export async function requestAiFromBackend<TPayload extends Record<string, any>,
       error: {
         code: 'service_unavailable',
         message:
-          "AI backend serveri bilan bog'lanib bo'lmadi. Server ishlayotganini va manzil to'g'riligini tekshiring: " +
-          baseUrl,
+          "AI backend serveri bilan bog'lanib bo'lmadi. Internetni tekshirib, birozdan so'ng qayta urinib ko'ring.",
       },
     };
   }
@@ -390,8 +441,7 @@ export async function requestAdGenerationFromBackend(
   return {
     error: {
       code: 'service_unavailable',
-      message:
-        "Backend web xizmati topilmadi. VITE_BACKEND_API_URL orqali backend URL manzilini sozlang.",
+      message: BACKEND_URL_NOT_CONFIGURED_MESSAGE,
     },
   };
 }
@@ -452,8 +502,7 @@ async function callFirebaseCallable(
       return {
         error: {
           code: 'service_unavailable',
-          message:
-            "Backend xizmati topilmadi. VITE_BACKEND_API_URL manzilini ko'rsating (server/README.md).",
+          message: BACKEND_URL_NOT_CONFIGURED_MESSAGE,
         },
       };
     }

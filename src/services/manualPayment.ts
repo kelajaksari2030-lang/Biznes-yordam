@@ -5,6 +5,7 @@
  */
 
 import { getBackendBaseUrl } from './payment';
+import { BACKEND_URL_NOT_CONFIGURED_MESSAGE } from './backendConfig';
 
 export interface ManualPaymentConfig {
   cardNumber: string;
@@ -53,7 +54,11 @@ async function apiRequest<T>(
   token: string,
   options?: { method?: 'GET' | 'POST'; body?: unknown }
 ): Promise<T> {
-  const url = `${getBackendBaseUrl()}${path}`;
+  const baseUrl = getBackendBaseUrl();
+  if (!baseUrl) {
+    throw new Error(BACKEND_URL_NOT_CONFIGURED_MESSAGE);
+  }
+  const url = `${baseUrl}${path}`;
   let response: Response;
   try {
     response = await fetch(url, {
