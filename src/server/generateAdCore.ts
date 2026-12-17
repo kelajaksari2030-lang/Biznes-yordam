@@ -1,12 +1,11 @@
 /**
- * BiznesYordam - Authoritative Backend Daily Ad Quota Enforcement Engine
- * 
- * Rules:
- * 1. Plan limits: Free = 5, Pro = 50, Ultra = 200 per user per day.
- * 2. Timezone policy: Asia/Tashkent (UTC+5), formatted as YYYY-MM-DD.
- * 3. Atomic transaction enforcement: Concurrency-safe against race conditions.
- * 4. Plan read strictly from trusted user profile (/users/{uid}), never client state.
- * 5. Deterministic Uzbek ad generation runs strictly on the backend.
+ * BiznesYordam - LEGACY test-only quota fixture.
+ *
+ * NOT used in production. Only tests/quota.test.ts imports this file.
+ * Production quota logic lives in server/src/quotaService.ts (Express) and
+ * functions/src/index.ts (Cloud Functions). Both use resolveActivePaidPlan
+ * with fail-closed expiry checks; this fixture does not and must not be
+ * wired into any API, Cloud Function, or frontend path.
  */
 
 import { AdFormData } from '../types';
@@ -76,7 +75,7 @@ export interface QuotaEnforcementSuccess {
 
 /**
  * Generic interface for transactional key-value or document store.
- * Allows identical execution across Firebase Admin SDK and test simulators.
+ * Used only by the in-memory test simulator in tests/quota.test.ts.
  */
 export interface TransactionalStore {
   runTransaction<T>(updateFunction: (transaction: StoreTransaction) => Promise<T>): Promise<T>;
@@ -125,8 +124,8 @@ export function validateAdFormData(data: any): AdFormData {
 }
 
 /**
- * Authoritative Server-Side Ad Generation & Quota Enforcement Core
- * Runs inside an atomic transaction.
+ * Legacy quota test fixture. Not called by production server or functions.
+ * Kept only for the tests in tests/quota.test.ts.
  */
 export async function executeQuotaEnforcedAdGeneration(
   store: TransactionalStore,
