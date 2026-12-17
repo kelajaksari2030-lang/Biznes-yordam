@@ -40,6 +40,15 @@ import {
 import { PLANS } from '../config/plans';
 import { useAuth } from '../context/AuthContext';
 import { LanguageToggle } from './LanguageToggle';
+import {
+  createAnimationLoop,
+  getHero3DQuality,
+  getReducedMotionQuery,
+  isMobileDevice,
+  prefersReducedMotion,
+  shouldRunAnimation,
+  subscribeReducedMotion,
+} from '../utils/motion';
 
 interface PublicLandingPageProps {
   onSignInClick?: () => void;
@@ -55,8 +64,10 @@ const Hero3DCanvas: React.FC = () => {
     const container = mountRef.current;
     if (!container) return;
 
-    // Check reduced motion preference
-    const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const motionQuery = getReducedMotionQuery();
+    let reducedMotion = prefersReducedMotion(motionQuery);
+    const mobile = isMobileDevice();
+    const quality = getHero3DQuality(mobile);
 
     // Dimensions
     const width = container.clientWidth || 360;
@@ -67,23 +78,26 @@ const Hero3DCanvas: React.FC = () => {
     const camera = new THREE.PerspectiveCamera(45, width / height, 0.1, 1000);
     camera.position.set(0, 0, 4.8);
 
-    // Renderer
-    const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, powerPreference: 'high-performance' });
+    // Renderer (lighter pixel ratio, antialias and segments on mobile)
+    const renderer = new THREE.WebGLRenderer({
+      alpha: true,
+      antialias: quality.antialias,
+      powerPreference: quality.powerPreference,
+    });
     renderer.setSize(width, height);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, quality.maxPixelRatio));
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.25;
     container.appendChild(renderer.domElement);
 
     // PMREM Environment Reflections
-    let pmremGenerator: THREE.PMREMGenerator | null = new THREE.PMREMGenerator(renderer);
+    const pmremGenerator = new THREE.PMREMGenerator(renderer);
     pmremGenerator.compileEquirectangularShader();
     const roomEnv = new RoomEnvironment();
     const envTexture = pmremGenerator.fromScene(roomEnv).texture;
     scene.environment = envTexture;
     roomEnv.dispose();
     pmremGenerator.dispose();
-    pmremGenerator = null;
 
     // Lighting
     const ambientLight = new THREE.AmbientLight(0xffffff, 0.7);
@@ -106,7 +120,7 @@ const Hero3DCanvas: React.FC = () => {
     scene.add(mainGroup);
 
     // Central Metallic Sphere
-    const sphereGeo = new THREE.SphereGeometry(1.05, 64, 64);
+    const sphereGeo = new THREE.SphereGeometry(1.05, quality.sphereSegments, quality.sphereSegments);
     const sphereMat = new THREE.MeshPhysicalMaterial({
       color: 0x173B35,
       metalness: 0.92,
@@ -119,7 +133,12 @@ const Hero3DCanvas: React.FC = () => {
     mainGroup.add(mainSphere);
 
     // Gold Orbital Torus Ring 1
-    const torusGeo1 = new THREE.TorusGeometry(1.55, 0.045, 32, 100);
+    const torusGeo1 = new THREE.TorusGeometry(
+      1.55,
+      0.045,
+      quality.torusRadialSegments,
+      quality.torusTubularSegments
+    );
     const goldMat = new THREE.MeshStandardMaterial({
       color: 0xF5B85C,
       metalness: 0.95,
@@ -131,7 +150,12 @@ const Hero3DCanvas: React.FC = () => {
     mainGroup.add(torus1);
 
     // Mint Orbital Torus Ring 2
-    const torusGeo2 = new THREE.TorusGeometry(1.85, 0.03, 32, 100);
+    const torusGeo2 = new THREE.TorusGeometry(
+      1.85,
+      0.03,
+      quality.torusRadialSegments,
+      quality.torusTubularSegments
+    );
     const mintMat = new THREE.MeshStandardMaterial({
       color: 0xD7F0E5,
       metalness: 0.85,
@@ -145,7 +169,7 @@ const Hero3DCanvas: React.FC = () => {
     // Orbiting Floating Elements
     const floatGroup = new THREE.Group();
     mainGroup.add(floatGroup);
-    const smallGeo = new THREE.SphereGeometry(0.1, 32, 32);
+    const smallGeo = new THREE.SphereGeometry(0.1, quality.smallSphereSegments, quality.smallSphereSegments);
     for (let i = 0; i < 6; i++) {
       const angle = (i / 6) * Math.PI * 2;
       const radius = 2.15;
@@ -154,7 +178,7 @@ const Hero3DCanvas: React.FC = () => {
       floatGroup.add(mesh);
     }
 
-    // Pointer Interaction Handling
+    // Pointer Interaction Handling (disabled when reduced motion is requested)
     let isPointerDown = false;
     let previousPointerX = 0;
     let previousPointerY = 0;
@@ -164,6 +188,7 @@ const Hero3DCanvas: React.FC = () => {
     let velocityY = 0;
 
     const handlePointerDown = (e: PointerEvent) => {
+      if (reducedMotion) return;
       isPointerDown = true;
       previousPointerX = e.clientX;
       previousPointerY = e.clientY;
@@ -172,7 +197,7 @@ const Hero3DCanvas: React.FC = () => {
     };
 
     const handlePointerMove = (e: PointerEvent) => {
-      if (!isPointerDown) return;
+      if (reducedMotion || !isPointerDown) return;
       const deltaX = e.clientX - previousPointerX;
       const deltaY = e.clientY - previousPointerY;
       previousPointerX = e.clientX;
@@ -191,70 +216,117 @@ const Hero3DCanvas: React.FC = () => {
 
     const domCanvas = renderer.domElement;
     domCanvas.style.touchAction = 'none'; // Keeps 3D rotation smooth while allowing page scroll outside canvas
-    domCanvas.style.cursor = 'grab';
+    domCanvas.style.cursor = reducedMotion ? 'default' : 'grab';
 
     domCanvas.addEventListener('pointerdown', handlePointerDown);
     window.addEventListener('pointermove', handlePointerMove);
     window.addEventListener('pointerup', handlePointerUp);
     window.addEventListener('pointercancel', handlePointerUp);
 
-    // Animation Loop
-    let animationFrameId: number;
-    let isVisible = true;
+    let isIntersecting = true;
+    let isDocumentHidden = typeof document !== 'undefined' ? document.hidden : false;
 
-    const observer = new IntersectionObserver(([entry]) => {
-      isVisible = entry.isIntersecting;
-    }, { threshold: 0.1 });
-    observer.observe(container);
-
-    const animate = () => {
-      animationFrameId = requestAnimationFrame(animate);
-      if (!isVisible) return;
-
-      if (!isPointerDown) {
-        if (!prefersReducedMotion) {
+    const loop = createAnimationLoop({
+      onFrame: () => {
+        if (!isPointerDown) {
           targetRotationY += 0.0035; // Idle rotation
+          targetRotationY += velocityX;
+          targetRotationX += velocityY;
+          velocityX *= 0.94;
+          velocityY *= 0.94;
         }
-        targetRotationY += velocityX;
-        targetRotationX += velocityY;
-        velocityX *= 0.94;
-        velocityY *= 0.94;
+
+        // Smooth damping
+        mainGroup.rotation.y += (targetRotationY - mainGroup.rotation.y) * 0.08;
+        mainGroup.rotation.x += (targetRotationX - mainGroup.rotation.x) * 0.08;
+
+        // Sub-rotations
+        floatGroup.rotation.y += 0.008;
+        torus1.rotation.z += 0.002;
+        torus2.rotation.z -= 0.003;
+
+        renderer.render(scene, camera);
+      },
+    });
+
+    const syncLoop = () => {
+      const shouldRun = shouldRunAnimation({
+        reducedMotion,
+        isIntersecting,
+        isDocumentHidden,
+      });
+      if (shouldRun) {
+        loop.start();
+      } else {
+        loop.stop();
+        // Static frame for reduced motion / restored viewport (never while tab is hidden).
+        if (!isDocumentHidden && isIntersecting) {
+          renderer.render(scene, camera);
+        }
       }
-
-      // Smooth damping
-      mainGroup.rotation.y += (targetRotationY - mainGroup.rotation.y) * 0.08;
-      mainGroup.rotation.x += (targetRotationX - mainGroup.rotation.x) * 0.08;
-
-      // Sub-rotations
-      floatGroup.rotation.y += 0.008;
-      torus1.rotation.z += 0.002;
-      torus2.rotation.z -= 0.003;
-
-      renderer.render(scene, camera);
     };
 
-    animate();
+    // Pause when scrolled outside the viewport.
+    let observer: IntersectionObserver | null = null;
+    if (typeof IntersectionObserver !== 'undefined') {
+      observer = new IntersectionObserver(
+        ([entry]) => {
+          isIntersecting = entry.isIntersecting;
+          syncLoop();
+        },
+        { threshold: 0.1 }
+      );
+      observer.observe(container);
+    }
+
+    // Pause when the browser tab is hidden and resume safely when visible.
+    const handleVisibilityChange = () => {
+      isDocumentHidden = document.hidden;
+      syncLoop();
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    const unsubscribeMotion = subscribeReducedMotion((nextReduced) => {
+      reducedMotion = nextReduced;
+      domCanvas.style.cursor = reducedMotion ? 'default' : 'grab';
+      if (!reducedMotion && !isPointerDown) {
+        velocityX = 0;
+        velocityY = 0;
+      }
+      syncLoop();
+    }, motionQuery);
+
+    // First paint + start loop only when allowed.
+    renderer.render(scene, camera);
+    syncLoop();
 
     // Resize Handler
     const handleResize = () => {
-      if (!container) return;
       const w = container.clientWidth;
       const h = container.clientHeight;
+      if (!w || !h) return;
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, quality.maxPixelRatio));
+      if (!loop.isRunning() && isIntersecting && !isDocumentHidden) {
+        renderer.render(scene, camera);
+      }
     };
-    window.addEventListener('resize', handleResize);
+    window.addEventListener('resize', handleResize, { passive: true });
 
     return () => {
-      cancelAnimationFrame(animationFrameId);
-      observer.disconnect();
+      loop.stop();
+      unsubscribeMotion();
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      if (observer) observer.disconnect();
       window.removeEventListener('resize', handleResize);
       domCanvas.removeEventListener('pointerdown', handlePointerDown);
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('pointerup', handlePointerUp);
       window.removeEventListener('pointercancel', handlePointerUp);
 
+      scene.environment = null;
       sphereGeo.dispose();
       sphereMat.dispose();
       torusGeo1.dispose();
@@ -264,6 +336,7 @@ const Hero3DCanvas: React.FC = () => {
       smallGeo.dispose();
       envTexture.dispose();
       renderer.dispose();
+      (renderer as any).forceContextLoss?.();
       if (container.contains(domCanvas)) {
         container.removeChild(domCanvas);
       }
@@ -273,7 +346,7 @@ const Hero3DCanvas: React.FC = () => {
   return (
     <div className="relative w-full h-[320px] sm:h-[400px] lg:h-[460px] flex items-center justify-center">
       {/* Background radial glow */}
-      <div className="absolute inset-0 bg-radial from-[#173B35]/40 via-transparent to-transparent blur-3xl pointer-events-none"></div>
+      <div className="absolute inset-0 bg-radial from-[#173B35]/40 via-transparent to-transparent blur-2xl sm:blur-3xl pointer-events-none"></div>
       <div ref={mountRef} className="w-full h-full relative z-10 cursor-grab active:cursor-grabbing" />
       <div className="absolute bottom-2 right-4 text-[10px] text-[#D7F0E5]/60 font-mono flex items-center gap-1.5 pointer-events-none z-20 bg-[#0B1815]/70 backdrop-blur-xs px-2.5 py-1 rounded-full border border-white/10">
         <RotateCcw className="w-3 h-3 text-[#F5B85C]" />
@@ -301,47 +374,23 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({ onSignInCl
   const [orderFilter, setOrderFilter] = useState<'all' | 'paid' | 'unpaid'>('all');
   const [selectedAdAngle, setSelectedAdAngle] = useState<'discount' | 'problem' | 'social'>('discount');
 
-  // Desktop 3D Tilt State for Showcase
+  // Desktop 3D Tilt State for Showcase (throttled with requestAnimationFrame)
   const [tilt, setTilt] = useState({ x: 0, y: 0 });
   const [isHoveringShowcase, setIsHoveringShowcase] = useState(false);
   const showcaseRef = useRef<HTMLDivElement>(null);
+  const tiltFrameRef = useRef<number | null>(null);
+  const pendingTiltRef = useRef({ x: 0, y: 0 });
 
   // FAQ Accordion State (open question index)
   const [openFaqIndex, setOpenFaqIndex] = useState<number | null>(0);
 
-  // Resilient Premium Scroll Reveal Observer Setup
   useEffect(() => {
-    if (typeof window === 'undefined' || !('IntersectionObserver' in window)) {
-      document.querySelectorAll('.scroll-reveal, .scroll-reveal-scale').forEach((el) => {
-        el.classList.add('is-revealed');
-      });
-      return;
-    }
-
-    const observer = new IntersectionObserver(
-      (entries) => {
-        entries.forEach((entry) => {
-          if (entry.isIntersecting) {
-            entry.target.classList.add('is-revealed');
-          } else {
-            // Un-reveal when scrolled out downwards to allow smooth re-triggering on reverse scroll
-            if (entry.boundingClientRect.top > 0) {
-              entry.target.classList.remove('is-revealed');
-            }
-          }
-        });
-      },
-      {
-        root: null,
-        rootMargin: '0px 0px -40px 0px',
-        threshold: 0.08,
+    return () => {
+      if (tiltFrameRef.current !== null) {
+        cancelAnimationFrame(tiltFrameRef.current);
+        tiltFrameRef.current = null;
       }
-    );
-
-    const revealElements = document.querySelectorAll('.scroll-reveal, .scroll-reveal-scale');
-    revealElements.forEach((el) => observer.observe(el));
-
-    return () => observer.disconnect();
+    };
   }, []);
 
   // Keyboard accessibility listeners
@@ -359,7 +408,7 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({ onSignInCl
   // Handle Desktop Mouse Move for subtle showcase tilt
   const handleMouseMoveShowcase = (e: React.MouseEvent<HTMLDivElement>) => {
     if (!showcaseRef.current) return;
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches || window.innerWidth < 1024) {
+    if (window.innerWidth < 1024 || prefersReducedMotion()) {
       return;
     }
     const rect = showcaseRef.current.getBoundingClientRect();
@@ -371,11 +420,21 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({ onSignInCl
     const rotateX = ((y - centerY) / centerY) * -2.5;
     const rotateY = ((x - centerX) / centerX) * 2.5;
 
-    setTilt({ x: rotateX, y: rotateY });
-    setIsHoveringShowcase(true);
+    pendingTiltRef.current = { x: rotateX, y: rotateY };
+    if (tiltFrameRef.current === null) {
+      tiltFrameRef.current = requestAnimationFrame(() => {
+        tiltFrameRef.current = null;
+        setTilt(pendingTiltRef.current);
+        setIsHoveringShowcase(true);
+      });
+    }
   };
 
   const handleMouseLeaveShowcase = () => {
+    if (tiltFrameRef.current !== null) {
+      cancelAnimationFrame(tiltFrameRef.current);
+      tiltFrameRef.current = null;
+    }
     setTilt({ x: 0, y: 0 });
     setIsHoveringShowcase(false);
   };
@@ -430,7 +489,7 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({ onSignInCl
   return (
     <div className="min-h-screen bg-[#F6F8F7] text-[#112521] font-sans antialiased selection:bg-[#D7F0E5] selection:text-[#173B35]">
       {/* 1. DARK STYLED FGENX HEADER */}
-      <header className="sticky top-0 z-40 bg-[#0B1815]/95 backdrop-blur-md border-b border-white/10 transition-all">
+      <header className="sticky top-0 z-40 bg-[#0B1815] sm:bg-[#0B1815]/95 backdrop-blur-xs sm:backdrop-blur-md border-b border-white/10 transition-all">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 sm:h-18 flex items-center justify-between gap-4 sm:gap-8">
           {/* Zone 1: Brand Wordmark */}
           <a
