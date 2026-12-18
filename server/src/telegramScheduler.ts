@@ -33,6 +33,8 @@ export function getReportScheduleMinutes(): number {
   return h * 60 + min;
 }
 
+export const TELEGRAM_SEND_TIMEOUT_MS = 8000;
+
 export async function sendTelegramText(
   token: string,
   chatId: string,
@@ -44,6 +46,7 @@ export async function sendTelegramText(
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ chat_id: chatId, text, disable_web_page_preview: true }),
+      signal: AbortSignal.timeout(TELEGRAM_SEND_TIMEOUT_MS),
     });
     const data: any = await res.json().catch(() => null);
     if (!res.ok || !data?.ok) {

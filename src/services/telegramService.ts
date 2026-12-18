@@ -33,6 +33,8 @@ async function getCurrentIdToken(): Promise<string> {
   return currentUser.getIdToken();
 }
 
+const TELEGRAM_CLIENT_TIMEOUT_MS = 10_000;
+
 async function telegramApiRequest<T>(
   path: string,
   options?: { method?: 'GET' | 'POST' | 'DELETE'; body?: unknown }
@@ -42,6 +44,8 @@ async function telegramApiRequest<T>(
     throw new Error(BACKEND_URL_NOT_CONFIGURED_MESSAGE);
   }
   const token = await getCurrentIdToken();
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), TELEGRAM_CLIENT_TIMEOUT_MS);
   let response: Response;
   try {
     response = await fetch(`${baseUrl}${path}`, {
@@ -51,9 +55,12 @@ async function telegramApiRequest<T>(
         Authorization: `Bearer ${token}`,
       },
       body: options?.body !== undefined ? JSON.stringify(options.body) : undefined,
+      signal: controller.signal,
     });
   } catch {
     throw new Error("Serverga ulanib bo'lmadi. Internetni tekshirib, qayta urinib ko'ring.");
+  } finally {
+    clearTimeout(timeoutId);
   }
   let data: any = null;
   try {
@@ -176,6 +183,15 @@ export async function sendTelegramMessage(
   }
 }
 
+/** Telegram HTML parse_mode uchun dinamik matnlarni xavfsiz qiladi. */
+export function escapeTelegramHtml(value: unknown): string {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
 /**
  * Sends Low Stock Alert to Telegram if enabled by owner
  */
@@ -191,9 +207,13 @@ export async function checkAndSendLowStockAlert(
     return;
   }
 
+  const safeProductName = escapeTelegramHtml(productName);
+  const safeUnit = escapeTelegramHtml(unit);
+  const safeStock = escapeTelegramHtml(currentStock);
+  const safeThreshold = escapeTelegramHtml(minThreshold);
   const text = `⚠️ <b>BESTO: Ombor Ogohlantirish!</b>\n\n` +
-    `📦 Mahsulot: <b>${productName}</b>\n` +
-    `🔻 Qoldiq: <b>${currentStock} ${unit}</b> (Chegara: ${minThreshold} ${unit})\n` +
+    `📦 Mahsulot: <b>${safeProductName}</b>\n` +
+    `🔻 Qoldiq: <b>${safeStock} ${safeUnit}</b> (Chegara: ${safeThreshold} ${safeUnit})\n` +
     `💡 Iltimos, xomashyo yoki tovar zaxirasini to'ldiring!`;
 
   await sendTelegramMessage(config.chatId, text);
@@ -218,10 +238,13 @@ export async function checkAndSendHighSaleAlert(
     return;
   }
 
+  const safeOrderNumber = escapeTelegramHtml(orderNumber);
+  const safeCustomerName = escapeTelegramHtml(customerName);
+  const safeAmount = escapeTelegramHtml(Number(totalAmountUZS).toLocaleString());
   const text = `🎉 <b>BESTO: Yirik Sotuv Muvaffaqiyatli!</b>\n\n` +
-    `🧾 Buyurtma: <b>${orderNumber}</b>\n` +
-    `👤 Mijoz: <b>${customerName}</b>\n` +
-    `💰 Summa: <b>${totalAmountUZS.toLocaleString()} UZS</b>\n` +
+    `🧾 Buyurtma: <b>${safeOrderNumber}</b>\n` +
+    `👤 Mijoz: <b>${safeCustomerName}</b>\n` +
+    `💰 Summa: <b>${safeAmount} UZS</b>\n` +
     `🚀 Tabriklaymiz, a'lo ko'rsatkich!`;
 
   await sendTelegramMessage(config.chatId, text);

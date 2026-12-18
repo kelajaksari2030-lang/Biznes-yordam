@@ -34,6 +34,27 @@ export function getTashkentClock(now: Date = new Date()): { dateKey: string; tim
   return { dateKey, time, minutes: (h || 0) * 60 + (m || 0) };
 }
 
+/** ISO sana yoki Timestamp qiymatini Toshkent kalendar sanasiga (YYYY-MM-DD) aylantiradi. */
+export function toTashkentDateKey(value: unknown): string {
+  if (value && typeof value === 'object' && typeof (value as any).toDate === 'function') {
+    const dt = (value as any).toDate();
+    if (dt instanceof Date && !Number.isNaN(dt.getTime())) return getTashkentClock(dt).dateKey;
+  }
+  if (typeof value === 'string') {
+    const raw = value.trim();
+    if (!raw) return '';
+    if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
+    const dt = new Date(raw);
+    if (!Number.isNaN(dt.getTime())) return getTashkentClock(dt).dateKey;
+    return raw.slice(0, 10);
+  }
+  if (typeof value === 'number') {
+    const dt = new Date(value);
+    if (!Number.isNaN(dt.getTime())) return getTashkentClock(dt).dateKey;
+  }
+  return '';
+}
+
 /** "YYYY-MM-DD" sanasiga kun qo'shish yoki ayirish */
 export function shiftDateKey(dateKey: string, days: number): string {
   const [y, m, d] = (dateKey || '').split('-').map((x) => Number(x));
@@ -71,7 +92,7 @@ export function buildDailyReportText(params: {
 
   for (const order of orders) {
     if (!order || order.status === 'cancelled') continue;
-    const orderDate = String(order.createdAt || '').slice(0, 10);
+    const orderDate = toTashkentDateKey(order.createdAt);
     if (orderDate !== dateKey) continue;
 
     orderCount += 1;

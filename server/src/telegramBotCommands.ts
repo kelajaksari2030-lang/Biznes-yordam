@@ -201,7 +201,7 @@ export async function pollTelegramUpdates(opts?: {
 
   const res = await fetchImpl(
     `https://api.telegram.org/bot${token}/getUpdates?offset=${offset}&timeout=0&limit=100`,
-    { method: 'GET' }
+    { method: 'GET', signal: AbortSignal.timeout(10_000) }
   );
   const data: any = await res.json().catch(() => null);
   if (!res.ok || !data?.ok) {
