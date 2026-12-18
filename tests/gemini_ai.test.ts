@@ -382,12 +382,8 @@ async function runTests() {
         const raw = await res.text();
         const json: any = JSON.parse(raw);
         assert(
-          res.status === 200 &&
-            json.status === 'ok' &&
-            json.geminiConfigured === false &&
-            typeof json.telegramReportsConfigured === 'boolean' &&
-            Object.keys(json).length === 3,
-          'GET /health returns { status: "ok", geminiConfigured: false } when GEMINI_API_KEY is unset'
+          res.status === 200 && json.status === 'ok' && Object.keys(json).length === 1,
+          'GET /health returns only { status: "ok" } when GEMINI_API_KEY is unset'
         );
 
         const notFoundRes = await fetch(`${baseUrl}/route-does-not-exist`);
@@ -404,8 +400,8 @@ async function runTests() {
         const res = await fetch(`${baseUrl}/health`);
         const json: any = await res.json();
         assert(
-          res.status === 200 && json.status === 'ok' && json.geminiConfigured === false,
-          'GET /health returns geminiConfigured: false for placeholder GEMINI_API_KEY'
+          res.status === 200 && json.status === 'ok' && Object.keys(json).length === 1,
+          'GET /health stays minimal for placeholder GEMINI_API_KEY'
         );
       });
 
@@ -419,11 +415,9 @@ async function runTests() {
         assert(
           res.status === 200 &&
             json.status === 'ok' &&
-            json.geminiConfigured === true &&
-            typeof json.telegramReportsConfigured === 'boolean' &&
-            Object.keys(json).length === 3 &&
+            Object.keys(json).length === 1 &&
             !raw.includes(secretEnvKey),
-          'GET /health returns { status: "ok", geminiConfigured: true } from GEMINI_API_KEY without exposing secret'
+          'GET /health returns only { status: "ok" } and never exposes the secret'
         );
       });
     } finally {

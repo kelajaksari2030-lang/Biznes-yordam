@@ -62,22 +62,15 @@ export async function requireFirebaseAuth(
     const errMsg = error?.message || String(error);
     const claims = parseJwtClaims(token);
     const receivedAud = claims?.aud || 'unknown';
-    const receivedIss = claims?.iss || 'unknown';
     const expTime = claims?.exp ? new Date(claims.exp * 1000).toISOString() : 'unknown';
 
-    console.error(
-      `[AuthMiddleware] ID Token verification failed [${errCode}]: "${errMsg}". ` +
-      `Claims -> aud: "${receivedAud}", iss: "${receivedIss}", exp: "${expTime}", uid: "${claims?.uid || 'none'}". ` +
-      `Expected Admin Project ID: "${PROJECT_ID}".`
-    );
+    // Keep server logs minimal: no token claims, audience or user identifiers.
+    console.error(`[AuthMiddleware] ID Token verification failed [${errCode}].`);
 
-    let userMessage = "Autentifikatsiya tokeni yaroqsiz yoki muddati o'tgan. Iltimos, qaytadan kiring.";
-    if (receivedAud !== 'unknown' && receivedAud !== PROJECT_ID) {
-      userMessage = `Token loyiha IDsi ("${receivedAud}") backend sozlanmasi ("${PROJECT_ID}") bilan mos emas. Render Environment variables qismida FIREBASE_PROJECT_ID ni "${receivedAud}" deb sozlang.`;
-    } else if (errCode === 'auth/id-token-expired' || errMsg.includes('expired')) {
-      userMessage = "Autentifikatsiya tokeni muddati o'tgan. Iltimos, sahifani yangilang yoki qaytadan kiring.";
-    }
-
+    const userMessage =
+      errCode === 'auth/id-token-expired' || errMsg.includes('expired')
+        ? "Autentifikatsiya tokeni muddati o'tgan. Iltimos, sahifani yangilang yoki qaytadan kiring."
+        : "Autentifikatsiya tokeni yaroqsiz yoki muddati o'tgan. Iltimos, qaytadan kiring.";
 
     const payload: Record<string, any> = {
       success: false,
@@ -88,8 +81,7 @@ export async function requireFirebaseAuth(
 
     if (process.env.NODE_ENV !== 'production') {
       payload.debug = {
-        receivedAudience: receivedAud,
-        expectedProjectId: PROJECT_ID,
+        expectedProjectConfigured: receivedAud === PROJECT_ID,
         tokenExpiredAt: expTime,
       };
     }

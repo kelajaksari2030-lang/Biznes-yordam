@@ -14,16 +14,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
         with:
           node-version: 24.12.0
           cache: npm
 
       - name: Install dependencies
-        run: npm install --no-audit --no-fund
+        run: npm ci --no-audit --no-fund
 
       - name: Run tests
         run: npm test
@@ -41,4 +41,4 @@ jobs:
         run: npm run build
 
       - name: Build Firebase Cloud Functions
-        run: npm install --prefix functions --no-audit --no-fund && npm --prefix functions run build
+        run: npm ci --prefix functions --no-audit --no-fund && npm --prefix functions run build

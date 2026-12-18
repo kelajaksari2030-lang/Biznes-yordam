@@ -103,6 +103,31 @@ export function calculateMd5(input: string): string {
   return crypto.createHash('md5').update(input).digest('hex');
 }
 
+/** Constant-time comparison for lowercase hex signatures. */
+export function signaturesMatch(expectedHex: string, receivedHex: string): boolean {
+  const expected = String(expectedHex || '').toLowerCase();
+  const received = String(receivedHex || '').toLowerCase();
+  if (!/^[0-9a-f]{32}$/.test(expected) || !/^[0-9a-f]{32}$/.test(received)) return false;
+  const a = Buffer.from(expected, 'hex');
+  const b = Buffer.from(received, 'hex');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+function hasValidClickServiceId(serviceId: unknown): boolean {
+  const configured = (process.env.CLICK_SERVICE_ID || '').trim();
+  if (!configured) return false;
+  return String(serviceId ?? '').trim() === configured;
+}
+
+function invalidServiceResponse(clickTransId: string | number, merchantTransId: string): ClickResponse {
+  return {
+    click_trans_id: clickTransId,
+    merchant_trans_id: merchantTransId,
+    error: CLICK_ERRORS.SIGN_CHECK_FAILED,
+    error_note: 'SIGN CHECK FAILED',
+  };
+}
+
 /**
  * Generates MD5 signature for Click Prepare (action = 0)
  * Format: MD5(click_trans_id + service_id + SECRET_KEY + merchant_trans_id + amount + action + sign_time)
@@ -258,7 +283,13 @@ export async function handleClickPrepare(body: ClickPrepareRequestBody): Promise
     };
   }
 
-  // 3. Verify MD5 Signature
+  // 2b. The signed service_id must belong to this merchant service.
+  if (!hasValidClickServiceId(serviceId)) {
+    console.warn('[Click Prepare] Service ID mismatch or missing configuration.');
+    return invalidServiceResponse(clickTransId, merchantTransId);
+  }
+
+  // 3. Verify MD5 Signature (constant-time compare)
   const expectedSign = generatePrepareSignature(
     clickTransId,
     serviceId,
@@ -269,7 +300,7 @@ export async function handleClickPrepare(body: ClickPrepareRequestBody): Promise
     signTime
   );
 
-  if (!signString || signString.toLowerCase() !== expectedSign.toLowerCase()) {
+  if (!signaturesMatch(expectedSign, signString)) {
     console.warn('[Click Prepare] Signature mismatch.');
     return {
       click_trans_id: clickTransId,
@@ -290,67 +321,103 @@ export async function handleClickPrepare(body: ClickPrepareRequestBody): Promise
   }
 
   const orderRef = adminDb.collection('orders').doc(merchantTransId);
-  const orderSnap = await orderRef.get();
 
-  if (!orderSnap.exists) {
+  // 5-7. Check order, amount and status atomically. Prepare never moves a paid order back.
+  try {
+    return await adminDb.runTransaction(async (transaction) => {
+      const orderSnap = await transaction.get(orderRef);
+
+      if (!orderSnap.exists) {
+        return {
+          click_trans_id: clickTransId,
+          merchant_trans_id: merchantTransId,
+          error: CLICK_ERRORS.USER_NOT_FOUND,
+          error_note: 'Buyurtma topilmadi',
+        };
+      }
+
+      const orderData = orderSnap.data() as OrderRecord;
+      if (orderData.provider !== 'click') {
+        return {
+          click_trans_id: clickTransId,
+          merchant_trans_id: merchantTransId,
+          error: CLICK_ERRORS.USER_NOT_FOUND,
+          error_note: 'Buyurtma topilmadi',
+        };
+      }
+
+      const numericAmount = Number(amount);
+      if (isNaN(numericAmount) || Math.abs(numericAmount - orderData.amount) > 0.01) {
+        console.warn(`[Click Prepare] Amount mismatch for order ${merchantTransId}`);
+        return {
+          click_trans_id: clickTransId,
+          merchant_trans_id: merchantTransId,
+          error: CLICK_ERRORS.INCORRECT_AMOUNT,
+          error_note: 'Buyurtma summasi mos kelmaydi',
+        };
+      }
+
+      if (orderData.status === 'paid') {
+        return {
+          click_trans_id: clickTransId,
+          merchant_trans_id: merchantTransId,
+          error: CLICK_ERRORS.ALREADY_PAID,
+          error_note: 'Buyurtma allaqachon to\'langan',
+        };
+      }
+
+      if (orderData.status === 'prepared') {
+        if (String(orderData.clickTransId ?? '') === String(clickTransId)) {
+          return {
+            click_trans_id: clickTransId,
+            merchant_trans_id: merchantTransId,
+            merchant_prepare_id: merchantTransId,
+            error: CLICK_ERRORS.SUCCESS,
+            error_note: 'Success (already prepared)',
+          };
+        }
+        return {
+          click_trans_id: clickTransId,
+          merchant_trans_id: merchantTransId,
+          error: CLICK_ERRORS.REQUEST_ERROR,
+          error_note: 'Buyurtma boshqa tranzaksiya uchun tayyorlangan',
+        };
+      }
+
+      if (orderData.status !== 'pending') {
+        return {
+          click_trans_id: clickTransId,
+          merchant_trans_id: merchantTransId,
+          error: CLICK_ERRORS.TRANSACTION_CANCELLED,
+          error_note: 'Buyurtma bekor qilingan',
+        };
+      }
+
+      transaction.update(orderRef, {
+        status: 'prepared',
+        clickTransId,
+        clickPaydocId: body.click_paydoc_id ?? null,
+        merchantPrepareId: merchantTransId,
+        updatedAt: new Date().toISOString(),
+      });
+
+      return {
+        click_trans_id: clickTransId,
+        merchant_trans_id: merchantTransId,
+        merchant_prepare_id: merchantTransId,
+        error: CLICK_ERRORS.SUCCESS,
+        error_note: 'Success',
+      };
+    });
+  } catch (txError: any) {
+    console.error('[Click Prepare] Firestore transaction error:', txError?.message || txError);
     return {
       click_trans_id: clickTransId,
       merchant_trans_id: merchantTransId,
-      error: CLICK_ERRORS.USER_NOT_FOUND,
-      error_note: 'Buyurtma topilmadi',
+      error: CLICK_ERRORS.FAILED_TO_UPDATE,
+      error_note: 'Tranzaksiyani saqlashda xatolik yuz berdi',
     };
   }
-
-  const orderData = orderSnap.data() as OrderRecord;
-
-  // 5. Strict Amount Verification
-  const numericAmount = Number(amount);
-  if (isNaN(numericAmount) || Math.abs(numericAmount - orderData.amount) > 0.01) {
-    console.warn(`[Click Prepare] Amount mismatch for order ${merchantTransId}. Expected ${orderData.amount}, received ${numericAmount}`);
-    return {
-      click_trans_id: clickTransId,
-      merchant_trans_id: merchantTransId,
-      error: CLICK_ERRORS.INCORRECT_AMOUNT,
-      error_note: 'Buyurtma summasi mos kelmaydi',
-    };
-  }
-
-  // 6. Check Order Status
-  if (orderData.status === 'paid') {
-    return {
-      click_trans_id: clickTransId,
-      merchant_trans_id: merchantTransId,
-      error: CLICK_ERRORS.ALREADY_PAID,
-      error_note: 'Buyurtma allaqachon to\'langan',
-    };
-  }
-
-  if (orderData.status === 'cancelled' || orderData.status === 'failed') {
-    return {
-      click_trans_id: clickTransId,
-      merchant_trans_id: merchantTransId,
-      error: CLICK_ERRORS.TRANSACTION_CANCELLED,
-      error_note: 'Buyurtma bekor qilingan',
-    };
-  }
-
-  // 7. Update Order with Click metadata and status 'prepared'
-  const nowIso = new Date().toISOString();
-  await orderRef.update({
-    status: 'prepared',
-    clickTransId,
-    clickPaydocId: body.click_paydoc_id ?? null,
-    merchantPrepareId: merchantTransId,
-    updatedAt: nowIso,
-  });
-
-  return {
-    click_trans_id: clickTransId,
-    merchant_trans_id: merchantTransId,
-    merchant_prepare_id: merchantTransId,
-    error: CLICK_ERRORS.SUCCESS,
-    error_note: 'Success',
-  };
 }
 
 /**
@@ -391,7 +458,13 @@ export async function handleClickComplete(body: ClickCompleteRequestBody): Promi
     };
   }
 
-  // 3. Verify MD5 Signature
+  // 2b. The signed service_id must belong to this merchant service.
+  if (!hasValidClickServiceId(serviceId)) {
+    console.warn('[Click Complete] Service ID mismatch or missing configuration.');
+    return invalidServiceResponse(clickTransId, merchantTransId);
+  }
+
+  // 3. Verify MD5 Signature (constant-time compare)
   const expectedSign = generateCompleteSignature(
     clickTransId,
     serviceId,
@@ -403,7 +476,7 @@ export async function handleClickComplete(body: ClickCompleteRequestBody): Promi
     signTime
   );
 
-  if (!signString || signString.toLowerCase() !== expectedSign.toLowerCase()) {
+  if (!signaturesMatch(expectedSign, signString)) {
     console.warn('[Click Complete] Signature mismatch.');
     return {
       click_trans_id: clickTransId,
@@ -423,28 +496,78 @@ export async function handleClickComplete(body: ClickCompleteRequestBody): Promi
     };
   }
 
-  const orderRef = adminDb.collection('orders').doc(merchantTransId);
-
-  // 5. Handle provider cancellation (Click sent error < 0)
-  if (clickError < 0) {
-    console.warn(`[Click Complete] Transaction cancelled by Click. Code: ${clickError}, note: ${body.error_note}`);
-    try {
-      await orderRef.update({
-        status: 'cancelled',
-        clickError,
-        clickErrorNote: body.error_note || 'Cancelled by Click',
-        updatedAt: new Date().toISOString(),
-      });
-    } catch (updateErr) {
-      console.error('Failed to update cancelled order status:', updateErr);
-    }
-
+  if (String(merchantPrepareId) !== merchantTransId) {
     return {
       click_trans_id: clickTransId,
       merchant_trans_id: merchantTransId,
-      error: CLICK_ERRORS.TRANSACTION_CANCELLED,
-      error_note: 'Transaction cancelled by provider',
+      error: CLICK_ERRORS.REQUEST_ERROR,
+      error_note: 'merchant_prepare_id mos kelmaydi',
     };
+  }
+
+  const orderRef = adminDb.collection('orders').doc(merchantTransId);
+
+  // 5. Handle provider cancellation atomically. A paid order is never downgraded.
+  if (clickError < 0) {
+    console.warn(`[Click Complete] Transaction cancelled by Click. Code: ${clickError}`);
+    try {
+      return await adminDb.runTransaction(async (transaction) => {
+        const orderSnap = await transaction.get(orderRef);
+        if (!orderSnap.exists) {
+          return {
+            click_trans_id: clickTransId,
+            merchant_trans_id: merchantTransId,
+            error: CLICK_ERRORS.USER_NOT_FOUND,
+            error_note: 'Buyurtma topilmadi',
+          };
+        }
+        const orderData = orderSnap.data() as OrderRecord;
+        if (orderData.provider !== 'click') {
+          return {
+            click_trans_id: clickTransId,
+            merchant_trans_id: merchantTransId,
+            error: CLICK_ERRORS.USER_NOT_FOUND,
+            error_note: 'Buyurtma topilmadi',
+          };
+        }
+        if (orderData.status === 'paid') {
+          return {
+            click_trans_id: clickTransId,
+            merchant_trans_id: merchantTransId,
+            error: CLICK_ERRORS.ALREADY_PAID,
+            error_note: 'To\'langan buyurtmani bekor qilib bo\'lmaydi',
+          };
+        }
+        if (orderData.status === 'cancelled') {
+          return {
+            click_trans_id: clickTransId,
+            merchant_trans_id: merchantTransId,
+            error: CLICK_ERRORS.TRANSACTION_CANCELLED,
+            error_note: 'Transaction cancelled by provider',
+          };
+        }
+        transaction.update(orderRef, {
+          status: 'cancelled',
+          clickError,
+          clickErrorNote: String(body.error_note || 'Cancelled by Click').slice(0, 300),
+          updatedAt: new Date().toISOString(),
+        });
+        return {
+          click_trans_id: clickTransId,
+          merchant_trans_id: merchantTransId,
+          error: CLICK_ERRORS.TRANSACTION_CANCELLED,
+          error_note: 'Transaction cancelled by provider',
+        };
+      });
+    } catch (updateErr: any) {
+      console.error('[Click Complete] Cancel update failed:', updateErr?.message || updateErr);
+      return {
+        click_trans_id: clickTransId,
+        merchant_trans_id: merchantTransId,
+        error: CLICK_ERRORS.FAILED_TO_UPDATE,
+        error_note: 'Tranzaksiyani saqlashda xatolik yuz berdi',
+      };
+    }
   }
 
   // 6. Authoritative Atomic Transaction for idempotency & subscription provisioning
@@ -462,6 +585,14 @@ export async function handleClickComplete(body: ClickCompleteRequestBody): Promi
       }
 
       const orderData = orderSnap.data() as OrderRecord;
+      if (orderData.provider !== 'click') {
+        return {
+          click_trans_id: clickTransId,
+          merchant_trans_id: merchantTransId,
+          error: CLICK_ERRORS.USER_NOT_FOUND,
+          error_note: 'Buyurtma topilmadi',
+        };
+      }
 
       // Amount verification
       const numericAmount = Number(amount);
@@ -474,10 +605,17 @@ export async function handleClickComplete(body: ClickCompleteRequestBody): Promi
         };
       }
 
-      // IDEMPOTENCY: If this transaction was already processed and paid, return success immediately
-      // without re-incrementing subscription or repeating plan provisioning.
+      // IDEMPOTENCY: A paid order returns success only for the same Click transaction.
+      // A different transaction ID cannot provision the same order again.
       if (orderData.status === 'paid') {
-        console.log(`[Click Complete] Order ${merchantTransId} already marked paid. Acknowledging idempotently.`);
+        if (orderData.clickTransId !== undefined && orderData.clickTransId !== null && String(orderData.clickTransId) !== String(clickTransId)) {
+          return {
+            click_trans_id: clickTransId,
+            merchant_trans_id: merchantTransId,
+            error: CLICK_ERRORS.ALREADY_PAID,
+            error_note: 'Buyurtma boshqa tranzaksiya bilan to\'langan',
+          };
+        }
         return {
           click_trans_id: clickTransId,
           merchant_trans_id: merchantTransId,
@@ -493,6 +631,20 @@ export async function handleClickComplete(body: ClickCompleteRequestBody): Promi
           merchant_trans_id: merchantTransId,
           error: CLICK_ERRORS.TRANSACTION_CANCELLED,
           error_note: 'Buyurtma holati to\'lov uchun yaroqsiz',
+        };
+      }
+
+      if (
+        orderData.status === 'prepared' &&
+        orderData.clickTransId !== undefined &&
+        orderData.clickTransId !== null &&
+        String(orderData.clickTransId) !== String(clickTransId)
+      ) {
+        return {
+          click_trans_id: clickTransId,
+          merchant_trans_id: merchantTransId,
+          error: CLICK_ERRORS.REQUEST_ERROR,
+          error_note: 'Tranzaksiya ID mos kelmaydi',
         };
       }
 
@@ -610,7 +762,12 @@ export async function handleClickCancel(body: ClickCompleteRequestBody): Promise
     };
   }
 
-  // 2. Verify Signature (uses same format as Complete action=1)
+  if (!hasValidClickServiceId(serviceId)) {
+    console.warn('[Click Cancel] Service ID mismatch or missing configuration.');
+    return invalidServiceResponse(clickTransId, merchantTransId);
+  }
+
+  // 2. Verify Signature (constant-time compare; same format as Complete action=1)
   const expectedSign = generateCompleteSignature(
     clickTransId,
     serviceId,
@@ -622,13 +779,22 @@ export async function handleClickCancel(body: ClickCompleteRequestBody): Promise
     signTime
   );
 
-  if (!signString || signString.toLowerCase() !== expectedSign.toLowerCase()) {
+  if (!signaturesMatch(expectedSign, signString)) {
     console.warn('[Click Cancel] Signature mismatch.');
     return {
       click_trans_id: clickTransId,
       merchant_trans_id: merchantTransId,
       error: CLICK_ERRORS.SIGN_CHECK_FAILED,
       error_note: 'SIGN CHECK FAILED',
+    };
+  }
+
+  if (!merchantTransId) {
+    return {
+      click_trans_id: clickTransId,
+      merchant_trans_id: merchantTransId,
+      error: CLICK_ERRORS.USER_NOT_FOUND,
+      error_note: 'Buyurtma topilmadi',
     };
   }
 
@@ -649,6 +815,24 @@ export async function handleClickCancel(body: ClickCompleteRequestBody): Promise
       }
 
       const orderData = orderSnap.data() as OrderRecord;
+      if (orderData.provider !== 'click') {
+        return {
+          click_trans_id: clickTransId,
+          merchant_trans_id: merchantTransId,
+          error: CLICK_ERRORS.USER_NOT_FOUND,
+          error_note: 'Buyurtma topilmadi',
+        };
+      }
+
+      const numericAmount = Number(amount);
+      if (isNaN(numericAmount) || Math.abs(numericAmount - orderData.amount) > 0.01) {
+        return {
+          click_trans_id: clickTransId,
+          merchant_trans_id: merchantTransId,
+          error: CLICK_ERRORS.INCORRECT_AMOUNT,
+          error_note: 'Buyurtma summasi mos kelmaydi',
+        };
+      }
 
       // Idempotency: Already cancelled
       if (orderData.status === 'cancelled') {
@@ -667,6 +851,15 @@ export async function handleClickCancel(body: ClickCompleteRequestBody): Promise
           merchant_trans_id: merchantTransId,
           error: CLICK_ERRORS.TRANSACTION_CANCELLED,
           error_note: 'To\'langan buyurtmani bekor qilib bo\'lmaydi',
+        };
+      }
+
+      if (orderData.status !== 'pending' && orderData.status !== 'prepared') {
+        return {
+          click_trans_id: clickTransId,
+          merchant_trans_id: merchantTransId,
+          error: CLICK_ERRORS.TRANSACTION_CANCELLED,
+          error_note: 'Buyurtma holati bekor qilish uchun yaroqsiz',
         };
       }
 

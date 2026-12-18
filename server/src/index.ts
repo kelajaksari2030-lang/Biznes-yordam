@@ -12,6 +12,7 @@ import { pathToFileURL } from 'url';
 import { createHash } from 'node:crypto';
 import { requireFirebaseAuth, AuthenticatedRequest } from './authMiddleware.js';
 import { parseCorsOrigins } from './corsConfig.js';
+import { createRateLimiter } from './rateLimit.js';
 import {
   enforceQuotaAndGenerateAd,
   executeWithAiQuota,
@@ -43,18 +44,16 @@ import {
   rejectManualOrder,
   formatCardNumber,
 } from './manualPaymentService.js';
-import { isTelegramReportConfigured, startTelegramScheduler } from './telegramScheduler.js';
+import { startTelegramScheduler } from './telegramScheduler.js';
 import { startTelegramBotPolling } from './telegramBotCommands.js';
 import {
   GEMINI_MODEL,
-  resolveGeminiModels,
   GeminiCallOptions,
   GeminiServiceError,
   generateAdLabWithGemini,
   generateBusinessDiagnosticsWithGemini,
   generateCustomerRepliesWithGemini,
   generateTodayPlanWithGemini,
-  isGeminiConfigured,
   validateAdGeneratorInput,
   validateAdLabInput,
   validateBusinessDiagnosticsInput,
@@ -107,12 +106,12 @@ function handleAiEndpointError(error: any, res: Response, contextLabel: string) 
   console.error(`${contextLabel} error [Code ${errCode}]:`, errMsg);
 
   if (errMsg.includes('Could not load the default credentials')) {
+    console.error('[Firebase Admin] Missing server credentials.');
     return res.status(500).json({
       success: false,
-      error: 'credentials_missing',
+      error: 'internal',
       source: 'error',
-      message:
-        "Render backend serverida Firebase Service Account kaliti topilmadi. Iltimos, Render Dashboard ➔ Environment bo'limiga FIREBASE_SERVICE_ACCOUNT_KEY ni kiriting.",
+      message: "Serverda xatolik yuz berdi. Iltimos, keyinroq qayta urinib ko'ring.",
     });
   }
 
@@ -144,6 +143,23 @@ function getVerifiedIdentity(req: AuthenticatedRequest): VerifiedIdentity {
 export function createApp(deps?: AppDependencies) {
   const app = express();
   const authGuard = deps?.authMiddleware || requireFirebaseAuth;
+
+  app.disable('x-powered-by');
+  app.set('trust proxy', 1);
+
+  // Baseline security headers for every API response.
+  app.use((_req: Request, res: Response, next: NextFunction) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    res.setHeader(
+      'Content-Security-Policy',
+      "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+    );
+    next();
+  });
 
   const allowedOrigins = parseCorsOrigins(process.env.CORS_ORIGIN, process.env.NODE_ENV);
   const allowedOriginSet = new Set(allowedOrigins);
@@ -194,12 +210,15 @@ export function createApp(deps?: AppDependencies) {
     return res.status(500).json({ success: false, error: 'internal', message: "Serverda xatolik yuz berdi." });
   };
 
+  // Rate limits for public callbacks and payment routes.
+  const clickPrepareLimiter = createRateLimiter({ windowMs: 60_000, max: 120, keyPrefix: 'click_prepare' });
+  const clickCompleteLimiter = createRateLimiter({ windowMs: 60_000, max: 120, keyPrefix: 'click_complete' });
+  const clickCreateOrderLimiter = createRateLimiter({ windowMs: 60_000, max: 10, keyPrefix: 'click_create' });
+  const manualCreateOrderLimiter = createRateLimiter({ windowMs: 60_000, max: 10, keyPrefix: 'manual_create' });
+  const manualReceiptLimiter = createRateLimiter({ windowMs: 60_000, max: 5, keyPrefix: 'manual_receipt' });
+
   app.get('/health', (_req: Request, res: Response) => {
-    res.status(200).json({
-      status: 'ok',
-      geminiConfigured: isGeminiConfigured(deps?.geminiOptions?.apiKey),
-      telegramReportsConfigured: isTelegramReportConfigured(),
-    });
+    res.status(200).json({ status: 'ok' });
   });
 
   app.get('/', (_req: Request, res: Response) => {
@@ -207,16 +226,8 @@ export function createApp(deps?: AppDependencies) {
       <html>
         <head><title>BiznesYordam API</title></head>
         <body style="font-family: sans-serif; padding: 40px; background: #FAF6F0; color: #493329;">
-          <h2>✨ BiznesYordam Backend API</h2>
-          <p>Render web xizmati faol ishlamoqda.</p>
-          <ul>
-            <li>Status: <strong>Healthy</strong></li>
-            <li>Loyiha: <code>${PROJECT_ID}</code></li>
-            <li>Ma'lumotlar bazasi: <code>${NAMED_DATABASE_ID}</code></li>
-            <li>AI Model: <code>${GEMINI_MODEL}</code> (${isGeminiConfigured(deps?.geminiOptions?.apiKey) ? 'Configured' : 'GEMINI_API_KEY not configured'})</li>
-            <li>AI Model zanjiri: <code>${resolveGeminiModels().join(' → ')}</code></li>
-            <li>AI Endpointlar: <code>/api/generate-ad</code>, <code>/api/ai/ad-lab</code>, <code>/api/ai/customer-replies</code>, <code>/api/ai/business-diagnostics</code>, <code>/api/ai/today-navigator</code></li>
-          </ul>
+          <h2>BiznesYordam Backend API</h2>
+          <p>Xizmat faol ishlamoqda.</p>
         </body>
       </html>
     `);
@@ -225,7 +236,7 @@ export function createApp(deps?: AppDependencies) {
   /**
    * Click Payment API Routes
    */
-  app.post('/api/payment/click/create-order', authGuard, async (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/payment/click/create-order', authGuard, clickCreateOrderLimiter, async (req: AuthenticatedRequest, res: Response) => {
     const userId = req.user?.uid;
     if (!userId) return res.status(401).json({ success: false, error: 'unauthenticated' });
 
@@ -238,16 +249,17 @@ export function createApp(deps?: AppDependencies) {
       const order = await createOrder(userId, req.user?.email || null, plan);
       res.json({ success: true, ...order });
     } catch (err: any) {
-      res.status(500).json({ success: false, error: 'internal', message: err.message });
+      console.error('[ClickCreateOrder] error:', err?.message || err);
+      res.status(500).json({ success: false, error: 'internal', message: "To'lov buyurtmasini yaratishda xatolik yuz berdi." });
     }
   });
 
-  app.post('/api/payment/click/prepare', express.urlencoded({ extended: true }), async (req: Request, res: Response) => {
+  app.post('/api/payment/click/prepare', clickPrepareLimiter, express.urlencoded({ extended: true }), async (req: Request, res: Response) => {
     const result = await handleClickPrepare(req.body);
     res.json(result);
   });
 
-  app.post('/api/payment/click/complete', express.urlencoded({ extended: true }), async (req: Request, res: Response) => {
+  app.post('/api/payment/click/complete', clickCompleteLimiter, express.urlencoded({ extended: true }), async (req: Request, res: Response) => {
     if (String(req.body.action) === '2') {
       const result = await handleClickCancel(req.body);
       return res.json(result);
@@ -290,7 +302,7 @@ export function createApp(deps?: AppDependencies) {
     }
   });
 
-  app.post('/api/payment/manual/create-order', authGuard, async (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/payment/manual/create-order', authGuard, manualCreateOrderLimiter, async (req: AuthenticatedRequest, res: Response) => {
     const userId = req.user?.uid;
     if (!userId) return res.status(401).json({ success: false, error: 'unauthenticated' });
     const { plan } = req.body || {};
@@ -313,7 +325,7 @@ export function createApp(deps?: AppDependencies) {
     }
   });
 
-  app.post('/api/payment/manual/receipt', authGuard, async (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/payment/manual/receipt', authGuard, manualReceiptLimiter, async (req: AuthenticatedRequest, res: Response) => {
     const userId = req.user?.uid;
     if (!userId) return res.status(401).json({ success: false, error: 'unauthenticated' });
     const { orderId, note, screenshotDataUrl } = req.body || {};
@@ -765,9 +777,7 @@ if (isDirectEntryInvocation()) {
   app.listen(PORT, () => {
     console.log(`[BiznesYordam Backend] Server listening on port ${PORT}`);
     console.log(`[BiznesYordam Backend] Target Firestore: ${NAMED_DATABASE_ID}`);
-    console.log(
-      `[BiznesYordam Backend] Gemini Model: ${GEMINI_MODEL} (${isGeminiConfigured() ? 'API key present' : 'GEMINI_API_KEY missing'})`
-    );
+    console.log(`[BiznesYordam Backend] AI Model: ${GEMINI_MODEL}`);
     startTelegramScheduler();
     startTelegramBotPolling();
   });

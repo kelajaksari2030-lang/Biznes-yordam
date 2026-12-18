@@ -41,7 +41,9 @@ service cloud.firestore {
 
       allow create: if isOwner(userId)
         && incoming().uid == userId
-        && (incoming().currentPlan == 'free' || isAdmin());
+        && (incoming().currentPlan == 'free' || isAdmin())
+        && (!('planExpiresAt' in incoming()) || incoming().planExpiresAt == null)
+        && (!('subscriptionStatus' in incoming()) || incoming().subscriptionStatus in ['active', 'inactive', 'expired']);
 
       allow update: if isOwner(userId)
         && incoming().uid == userId
@@ -176,10 +178,14 @@ service cloud.firestore {
         allow delete: if isOwner(userId);
       }
 
-      // NEW MODULE 3: Telegram Config
+      // NEW MODULE 3: Telegram Config (owner-only, with field type/size checks)
       match /telegramConfig/{configId} {
         allow get, list: if isOwner(userId);
-        allow create, update: if isOwner(userId);
+        allow create, update: if isOwner(userId)
+          && incoming().size() <= 20
+          && (!('botToken' in incoming()) || (incoming().botToken is string && incoming().botToken.size() <= 256))
+          && (!('chatId' in incoming()) || (incoming().chatId is string && incoming().chatId.size() <= 128))
+          && (!('enabled' in incoming()) || incoming().enabled is bool);
         allow delete: if isOwner(userId);
       }
 
@@ -209,10 +215,10 @@ service cloud.firestore {
         allow delete: if isOwner(userId);
       }
 
-      // SETTINGS
+      // SETTINGS (owner-only, bounded document key count)
       match /settings/{settingsId} {
         allow get, list: if isOwner(userId);
-        allow create, update: if isOwner(userId);
+        allow create, update: if isOwner(userId) && incoming().size() <= 40;
         allow delete: if isOwner(userId);
       }
     }
@@ -225,7 +231,11 @@ service cloud.firestore {
       allow create: if request.auth != null
         && request.resource.data.userId == request.auth.uid
         && request.resource.data.status == "pending"
-        && code.matches("[A-Z0-9]{8}");
+        && code.matches("[A-Z0-9]{8}")
+        && request.resource.data.keys().hasOnly(['userId', 'status', 'createdAt', 'expiresAt'])
+        && request.resource.data.expiresAt is timestamp
+        && request.resource.data.expiresAt > request.time
+        && request.resource.data.expiresAt <= request.time + duration.value(15, 'm');
       allow get: if request.auth != null && resource.data.userId == request.auth.uid;
       allow list, update, delete: if false;
     }

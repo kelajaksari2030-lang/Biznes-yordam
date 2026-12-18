@@ -94,7 +94,7 @@ export async function linkChatByCode(params: {
   } else if (typeof expiresAt === 'number') {
     expiresMs = expiresAt;
   }
-  if (data.status !== 'pending' || (expiresMs > 0 && expiresMs < nowMs)) {
+  if (data.status !== 'pending' || !Number.isFinite(expiresMs) || expiresMs <= nowMs) {
     return { ok: false, text: "Kodning muddati tugagan yoki allaqachon ishlatilgan. Saytda yangi kod oling." };
   }
 

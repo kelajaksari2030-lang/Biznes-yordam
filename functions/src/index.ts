@@ -34,7 +34,7 @@ export const db = getFirestore(NAMED_DATABASE_ID);
 export const generateAd = onCall(
   {
     region: 'asia-southeast1',
-    cors: true,
+    cors: ['https://biznes-yordam.aslamboy927.workers.dev'],
   },
   async (request) => {
     // 1. Mandatory Firebase Authentication
@@ -47,10 +47,16 @@ export const generateAd = onCall(
 
     const userId = request.auth.uid;
     const isAdmin = request.auth.token.admin === true;
-    const rawData = request.data as Partial<AdFormData>;
+    const rawData = request.data as Partial<AdFormData> | null | undefined;
+    if (!rawData || typeof rawData !== 'object') {
+      throw new HttpsError('invalid-argument', "So'rov ma'lumotlari noto'g'ri.");
+    }
+
+    const cleanText = (value: unknown, maxLength: number): string =>
+      typeof value === 'string' ? value.trim().slice(0, maxLength) : '';
 
     // 2. Validate input
-    const productName = (rawData.productName || '').trim();
+    const productName = cleanText(rawData.productName, 200);
     if (!productName) {
       throw new HttpsError(
         'invalid-argument',
@@ -60,8 +66,8 @@ export const generateAd = onCall(
 
     const formData: AdFormData = {
       productName,
-      targetAudience: (rawData.targetAudience || '').trim(),
-      keyBenefits: (rawData.keyBenefits || '').trim(),
+      targetAudience: cleanText(rawData.targetAudience, 300),
+      keyBenefits: cleanText(rawData.keyBenefits, 1200),
       platform: rawData.platform === 'instagram' ? 'instagram' : 'telegram',
       tone: ['friendly', 'formal', 'short', 'urgent'].includes(rawData.tone as string)
         ? (rawData.tone as any)
@@ -71,8 +77,8 @@ export const generateAd = onCall(
       )
         ? (rawData.variant as any)
         : 'classic',
-      specialOffer: (rawData.specialOffer || '').trim(),
-      contactInfo: (rawData.contactInfo || '').trim(),
+      specialOffer: cleanText(rawData.specialOffer, 400),
+      contactInfo: cleanText(rawData.contactInfo, 400),
     };
 
     const dateKey = getTashkentDateKey(new Date());
@@ -155,8 +161,8 @@ export const generateAd = onCall(
       if (error instanceof HttpsError) {
         throw error;
       }
-      console.error('Error generating ad in Cloud Function:', error);
-      throw new HttpsError('internal', error?.message || 'Serverda xatolik yuz berdi.');
+      console.error('Error generating ad in Cloud Function:', error?.code || 'internal');
+      throw new HttpsError('internal', 'Serverda xatolik yuz berdi.');
     }
   }
 );

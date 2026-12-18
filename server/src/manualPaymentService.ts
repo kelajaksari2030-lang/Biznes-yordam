@@ -10,6 +10,7 @@
  * Sozlamalar Firestore: paymentConfig/manualCard (faqat backend admin SDK yozadi).
  */
 
+import { randomInt, randomUUID } from 'node:crypto';
 import { adminDb } from './firebaseAdmin.js';
 import { PLAN_PRICES, PaidPlanType } from './clickService.js';
 
@@ -72,7 +73,7 @@ export function isValidCardNumber(raw: string): boolean {
 export function generateOrderCode(): string {
   let code = '';
   for (let i = 0; i < 6; i++) {
-    code += CODE_ALPHABET[Math.floor(Math.random() * CODE_ALPHABET.length)];
+    code += CODE_ALPHABET[randomInt(0, CODE_ALPHABET.length)];
   }
   return code;
 }
@@ -174,17 +175,21 @@ export async function createManualOrder(
   }
 
   const nowIso = new Date().toISOString();
-  const orderId = `mc_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
+  const orderId = `mc_${Date.now()}_${randomUUID().replace(/-/g, '').slice(0, 12)}`;
   let code = generateOrderCode();
-  try {
-    const existing = await adminDb
-      .collection('orders')
-      .where('code', '==', code)
-      .limit(1)
-      .get();
-    if (!existing.empty) code = generateOrderCode();
-  } catch {
-    // uniqueness kontroli muvaffaqiyatsiz bo'lsa ham davom etamiz
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    try {
+      const existing = await adminDb
+        .collection('orders')
+        .where('code', '==', code)
+        .limit(1)
+        .get();
+      if (existing.empty) break;
+      code = generateOrderCode();
+    } catch {
+      // Network check failure must not create an infinite loop.
+      break;
+    }
   }
 
   const record: ManualOrderRecord = {
@@ -348,18 +353,57 @@ export async function submitManualReceipt(params: {
   }
 
   const image = params.screenshotDataUrl ? parseImageDataUrl(params.screenshotDataUrl) : undefined;
-  const telegramSent = await notifyAdminReceipt(order, note, image, params.fetchImpl);
 
-  const nowIso = new Date().toISOString();
-  await ref.update({
-    status: 'pending_review',
-    receiptNote: note,
-    receiptSubmittedAt: nowIso,
-    telegramNotified: telegramSent,
-    updatedAt: nowIso,
+  // Claim the receipt atomically so one order cannot be submitted many times and spam Telegram.
+  const claim = await adminDb.runTransaction(async (transaction) => {
+    const freshSnap = await transaction.get(ref);
+    if (!freshSnap.exists) {
+      throw new ManualPaymentError('order_not_found', 'Buyurtma topilmadi.', 404);
+    }
+    const fresh = freshSnap.data() as ManualOrderRecord;
+    if (fresh.userId !== userId || fresh.provider !== 'manual_card') {
+      throw new ManualPaymentError('order_not_found', 'Buyurtma topilmadi.', 404);
+    }
+    if (fresh.status === 'paid') {
+      return { alreadyPaid: true as const, order: fresh };
+    }
+    if (fresh.status === 'rejected') {
+      throw new ManualPaymentError('order_rejected', "Bu buyurtma bekor qilingan. Yangi buyurtma yarating.", 400);
+    }
+    if (fresh.status !== 'awaiting_receipt') {
+      throw new ManualPaymentError(
+        'receipt_already_submitted',
+        "Chek allaqachon yuborilgan. Admin tekshirishini kuting.",
+        409
+      );
+    }
+
+    const nowIso = new Date().toISOString();
+    transaction.update(ref, {
+      status: 'pending_review',
+      receiptNote: note,
+      receiptSubmittedAt: nowIso,
+      telegramNotified: false,
+      updatedAt: nowIso,
+    });
+    return { alreadyPaid: false as const, order: fresh };
   });
 
-  return { status: 'pending_review', telegramSent, code: order.code || '' };
+  if (claim.alreadyPaid) {
+    return { status: 'paid', telegramSent: false, code: claim.order.code || '' };
+  }
+
+  const telegramSent = await notifyAdminReceipt(claim.order, note, image, params.fetchImpl);
+  try {
+    await ref.update({
+      telegramNotified: telegramSent,
+      updatedAt: new Date().toISOString(),
+    });
+  } catch {
+    // The order is already in pending_review and visible to the admin panel.
+  }
+
+  return { status: 'pending_review', telegramSent, code: claim.order.code || '' };
 }
 
 export async function listManualOrders(): Promise<any[]> {

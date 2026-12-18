@@ -99,6 +99,16 @@ export function generateBarcodeSvgString(barcode: string): string {
   </svg>`;
 }
 
+/** Escape untrusted values before inserting them into receipt HTML. */
+export function escapeReceiptHtml(value: unknown): string {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 export const DEFAULT_PRINTER_CONFIG: PrinterConfig = {
   receiptWidth: '80mm',
   headerText: 'BESTO POS - Savdo Cheki',
@@ -117,12 +127,13 @@ export function printReceipt(
   config: PrinterConfig = DEFAULT_PRINTER_CONFIG
 ): { success: boolean; error?: string } {
   const widthClass = config.receiptWidth === '58mm' ? 'max-w-[58mm]' : 'max-w-[80mm]';
+  const safeWidth = config.receiptWidth === '58mm' ? '58mm' : '80mm';
   const formattedItems = order.items
     .map(
       (it) => `
       <tr style="border-bottom: 1px dashed #ccc;">
-        <td style="padding: 4px 0;">${it.productName}<br/><small>${it.quantity} x ${it.unitPrice.toLocaleString()} UZS</small></td>
-        <td style="text-align: right; vertical-align: top; padding: 4px 0;">${it.totalPrice.toLocaleString()} UZS</td>
+        <td style="padding: 4px 0;">${escapeReceiptHtml(it.productName)}<br/><small>${escapeReceiptHtml(it.quantity)} x ${escapeReceiptHtml(it.unitPrice.toLocaleString())} UZS</small></td>
+        <td style="text-align: right; vertical-align: top; padding: 4px 0;">${escapeReceiptHtml(it.totalPrice.toLocaleString())} UZS</td>
       </tr>
     `
     )
@@ -135,14 +146,19 @@ export function printReceipt(
       error: "Printer oynasini ochish brauzer tomonidan bloklandi. Brauzerda pop-up oynalarga ruxsat bering.",
     };
   }
+  try {
+    printWindow.opener = null;
+  } catch {
+    // Detaching the opener is best-effort.
+  }
 
   const htmlContent = `
     <!DOCTYPE html>
     <html>
       <head>
-        <title>BESTO Savdo Cheki - ${order.orderNumber || order.id}</title>
+        <title>BESTO Savdo Cheki - ${escapeReceiptHtml(order.orderNumber || order.id)}</title>
         <style>
-          @page { size: ${config.receiptWidth} auto; margin: 0; }
+          @page { size: ${safeWidth} auto; margin: 0; }
           body { font-family: monospace, sans-serif; font-size: 12px; margin: 0; padding: 8px; color: #000; background: #fff; }
           .container { width: 100%; ${widthClass}; margin: 0 auto; text-align: center; }
           .divider { border-top: 1px dashed #000; margin: 8px 0; }
@@ -153,11 +169,11 @@ export function printReceipt(
       </head>
       <body>
         <div class="container">
-          <h2 style="margin: 0;">${companyName}</h2>
-          <div style="font-size: 10px; margin-bottom: 4px;">${config.headerText}</div>
-          <div style="font-size: 10px;">Buyurtma: #${order.orderNumber || order.id.slice(-6)}</div>
-          <div style="font-size: 10px;">Sana: ${new Date(order.createdAt).toLocaleString()}</div>
-          <div style="font-size: 10px;">Mijoz: ${order.customerName}</div>
+          <h2 style="margin: 0;">${escapeReceiptHtml(companyName)}</h2>
+          <div style="font-size: 10px; margin-bottom: 4px;">${escapeReceiptHtml(config.headerText)}</div>
+          <div style="font-size: 10px;">Buyurtma: #${escapeReceiptHtml(order.orderNumber || order.id.slice(-6))}</div>
+          <div style="font-size: 10px;">Sana: ${escapeReceiptHtml(new Date(order.createdAt).toLocaleString())}</div>
+          <div style="font-size: 10px;">Mijoz: ${escapeReceiptHtml(order.customerName)}</div>
           <div class="divider"></div>
           <table>
             <thead>
@@ -173,14 +189,14 @@ export function printReceipt(
           <div class="divider"></div>
           <div class="total-row bold" style="display: flex; justify-content: space-between;">
             <span>JAMI:</span>
-            <span>${order.totalAmount.toLocaleString()} UZS</span>
+            <span>${escapeReceiptHtml(order.totalAmount.toLocaleString())} UZS</span>
           </div>
           <div style="display: flex; justify-content: space-between; font-size: 11px; margin-top: 4px;">
             <span>To'landi:</span>
-            <span>${(order.paidAmount || order.totalAmount).toLocaleString()} UZS</span>
+            <span>${escapeReceiptHtml((order.paidAmount || order.totalAmount).toLocaleString())} UZS</span>
           </div>
           <div class="divider"></div>
-          <div style="font-size: 10px; margin-top: 8px;">${config.footerText}</div>
+          <div style="font-size: 10px; margin-top: 8px;">${escapeReceiptHtml(config.footerText)}</div>
           <div style="font-size: 9px; margin-top: 6px; color: #666;">BESTO SaaS platformasi orqali chop etildi</div>
         </div>
         <script>
