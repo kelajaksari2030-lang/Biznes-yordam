@@ -28,6 +28,12 @@ jobs:
       - name: Run tests
         run: npm test
 
+      - name: Setup Java for Firestore emulator
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+
       - name: Run Firestore Security Rules emulator tests
         run: npx --yes firebase-tools@latest --project demo-biznesyordam-rules emulators:exec --only firestore "npm run test:rules"
 

@@ -32,6 +32,7 @@ async function run(): Promise<void> {
 
     const now = Date.now();
     const futureIso = new Date(now + 24 * 60 * 60 * 1000).toISOString();
+    const otherFutureIso = new Date(now + 48 * 60 * 60 * 1000).toISOString();
     const validCodeExpiry = Timestamp.fromDate(new Date(now + 5 * 60 * 1000));
     const expiredCodeExpiry = Timestamp.fromDate(new Date(now - 60 * 1000));
     const tooFarCodeExpiry = Timestamp.fromDate(new Date(now + 16 * 60 * 1000));
@@ -133,7 +134,7 @@ async function run(): Promise<void> {
           : field === 'subscriptionStatus'
             ? 'inactive'
             : field === 'planExpiresAt'
-              ? futureIso
+              ? otherFutureIso
               : '2020-01-01T00:00:00.000Z';
       await assertFails(updateDoc(doc(userADb, 'users', 'user-a'), { [field]: value }));
     }
@@ -147,7 +148,7 @@ async function run(): Promise<void> {
     await assertFails(getDocs(query(collection(userBDb, 'users'), where('uid', '==', 'user-a'))));
     await assertFails(getDocs(collection(userBDb, 'users')));
     await assertFails(updateDoc(doc(userBDb, 'users', 'user-b'), { currentPlan: 'ultra' }));
-    await assertFails(updateDoc(doc(userBDb, 'users', 'user-b'), { subscriptionStatus: 'active' }));
+    await assertFails(updateDoc(doc(userBDb, 'users', 'user-b'), { subscriptionStatus: 'expired' }));
     await assertFails(updateDoc(doc(userBDb, 'users', 'user-b'), { planExpiresAt: futureIso }));
     await assertFails(updateDoc(doc(userBDb, 'users', 'user-a'), { displayName: 'Hacked' }));
     await assertFails(updateDoc(doc(userBDb, 'users', 'user-a'), { currentPlan: 'ultra' }));
