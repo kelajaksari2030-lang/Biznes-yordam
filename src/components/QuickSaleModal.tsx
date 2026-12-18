@@ -49,7 +49,16 @@ export const QuickSaleModal: React.FC<QuickSaleModalProps> = ({
   onSaleCompleted,
 }) => {
   const barcodeInputRef = useRef<HTMLInputElement>(null);
+  const idempotencyKeyRef = useRef('');
   const barcodeInputId = useId();
+
+  // Bir savdo uchun bitta kalit: qayta urinishda ikki marta sotuv yaratilmaydi.
+  const getOrCreateIdempotencyKey = () => {
+    if (!idempotencyKeyRef.current) {
+      idempotencyKeyRef.current = `pos_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    }
+    return idempotencyKeyRef.current;
+  };
 
   // Search & Scanner state
   const [barcodeInput, setBarcodeInput] = useState('');
@@ -87,6 +96,7 @@ export const QuickSaleModal: React.FC<QuickSaleModalProps> = ({
 
   // Add product to cart helper
   const addProductToCart = (prod: Product) => {
+    idempotencyKeyRef.current = '';
     setCart((prev) => {
       const existing = prev.find((item) => item.product.id === prod.id);
       if (existing) {
@@ -148,6 +158,7 @@ export const QuickSaleModal: React.FC<QuickSaleModalProps> = ({
       removeFromCart(productId);
       return;
     }
+    idempotencyKeyRef.current = '';
     setCart((prev) =>
       prev.map((item) =>
         item.product.id === productId ? { ...item, quantity: newQty } : item
@@ -156,6 +167,7 @@ export const QuickSaleModal: React.FC<QuickSaleModalProps> = ({
   };
 
   const removeFromCart = (productId: string) => {
+    idempotencyKeyRef.current = '';
     setCart((prev) => prev.filter((item) => item.product.id !== productId));
   };
 
@@ -213,8 +225,8 @@ export const QuickSaleModal: React.FC<QuickSaleModalProps> = ({
       paidAmount = Number(partialAmount) || 0;
     }
 
-    // Generate unique idempotency key to prevent duplicate sale submissions
-    const idempotencyKey = `pos_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    // Same key for retries of this sale prevents duplicate submissions
+    const idempotencyKey = getOrCreateIdempotencyKey();
 
     const orderInput: CreateOrderInput = {
       customerId,
@@ -252,6 +264,7 @@ export const QuickSaleModal: React.FC<QuickSaleModalProps> = ({
 
   // Reset for next sale
   const handleStartNewSale = () => {
+    idempotencyKeyRef.current = '';
     setCompletedOrder(null);
     setCart([]);
     setBarcodeInput('');
@@ -535,7 +548,10 @@ export const QuickSaleModal: React.FC<QuickSaleModalProps> = ({
                   {cart.length > 0 && (
                     <button
                       type="button"
-                      onClick={() => setCart([])}
+                      onClick={() => {
+                        idempotencyKeyRef.current = '';
+                        setCart([]);
+                      }}
                       className="text-[11px] text-rose-600 hover:underline"
                     >
                       Tozalash
