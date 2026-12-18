@@ -8,7 +8,12 @@ import React, { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { AppSettings } from '../types/modules';
 import { getAppSettings, saveAppSettings, exportUserDataBundle } from '../services/settingsService';
-import { sendTelegramMessage, saveTelegramConfig } from '../services/telegramService';
+import {
+  sendTelegramMessage,
+  saveTelegramConfig,
+  saveTelegramToken,
+  migrateLegacyTelegramToken,
+} from '../services/telegramService';
 import { BestoTelegramBotCard } from './BestoTelegramBotCard';
 import {
   User,
@@ -81,6 +86,8 @@ export function SettingsPage({ onOpenPricing, onOpenBusinessProfile, onOpenReset
 
   // Telegram test state
   const [testStatus, setTestStatus] = useState<string | null>(null);
+  const [telegramTokenInput, setTelegramTokenInput] = useState('');
+  const [telegramTokenSaving, setTelegramTokenSaving] = useState(false);
 
   // Admin: karta orqali to'lov sozlamalari va buyurtmalar
   const [adminConfig, setAdminConfig] = useState<AdminManualConfig | null>(null);
@@ -106,6 +113,7 @@ export function SettingsPage({ onOpenPricing, onOpenBusinessProfile, onOpenReset
     try {
       const updated = await saveAppSettings(user.uid, updates);
       if (updates.telegramConfig) {
+        // Metadata only: the bot token is stored on the backend only.
         await saveTelegramConfig(user.uid, updates.telegramConfig).catch(() => {
           // Non-blocking sync to dedicated telegramConfig doc
         });
@@ -213,14 +221,78 @@ export function SettingsPage({ onOpenPricing, onOpenBusinessProfile, onOpenReset
     }
   };
 
+  useEffect(() => {
+    if (activeSection !== 'telegram' || !user) return;
+    let cancelled = false;
+    // Backward-compatible migration: move any legacy Firestore token to the
+    // server-only secret store. The token itself never reaches the browser.
+    void migrateLegacyTelegramToken()
+      .then((res) => {
+        if (cancelled || !res.migrated) return;
+        setSettings((prev) =>
+          prev
+            ? {
+                ...prev,
+                telegramConfig: { ...prev.telegramConfig, botTokenConfigured: res.botTokenConfigured },
+              }
+            : prev
+        );
+      })
+      .catch(() => {
+        // Migration is retried when the user saves or sends a message.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeSection, user]);
+
+  const handleSaveTelegramToken = async (): Promise<boolean> => {
+    const botToken = telegramTokenInput.trim();
+    if (!botToken) {
+      setTestStatus("Iltimos, Bot Token ni kiriting.");
+      return false;
+    }
+    setTelegramTokenSaving(true);
+    setTestStatus("Bot token serverga xavfsiz saqlanmoqda...");
+    try {
+      const saved = await saveTelegramToken(botToken);
+      setTelegramTokenInput('');
+      setSettings((prev) =>
+        prev
+          ? {
+              ...prev,
+              telegramConfig: {
+                ...prev.telegramConfig,
+                ...saved,
+                chatId: prev.telegramConfig.chatId,
+              },
+            }
+          : prev
+      );
+      setTestStatus("✅ Bot token serverda xavfsiz saqlandi.");
+      return true;
+    } catch (err: any) {
+      setTestStatus(`❌ Xatolik: ${err?.message || 'Token saqlanmadi'}`);
+      return false;
+    } finally {
+      setTelegramTokenSaving(false);
+    }
+  };
+
   const handleTestTelegram = async () => {
-    if (!settings?.telegramConfig.botToken || !settings?.telegramConfig.chatId) {
-      setTestStatus("Iltimos, Bot Token va Chat ID ni kiriting.");
+    if (!settings?.telegramConfig.chatId) {
+      setTestStatus("Iltimos, Chat ID ni kiriting.");
+      return;
+    }
+    if (telegramTokenInput.trim()) {
+      const saved = await handleSaveTelegramToken();
+      if (!saved) return;
+    } else if (!settings.telegramConfig.botTokenConfigured) {
+      setTestStatus("Iltimos, Bot Token ni kiriting va serverga saqlang.");
       return;
     }
     setTestStatus("Sinov xabari yuborilmoqda...");
     const res = await sendTelegramMessage(
-      settings.telegramConfig.botToken,
       settings.telegramConfig.chatId,
       `✅ <b>BESTO: Telegram bot aloqasi muvaffaqiyatli o'rnatildi!</b>\n\nSana: ${new Date().toLocaleString()}`
     );
@@ -722,20 +794,21 @@ export function SettingsPage({ onOpenPricing, onOpenBusinessProfile, onOpenReset
                   <label className="block text-xs font-semibold text-gray-600 mb-1">Telegram Bot Token</label>
                   <input
                     type="password"
-                    value={settings.telegramConfig.botToken}
-                    onChange={(e) =>
-                      setSettings((prev) =>
-                        prev
-                          ? {
-                              ...prev,
-                              telegramConfig: { ...prev.telegramConfig, botToken: e.target.value },
-                            }
-                          : null
-                      )
+                    autoComplete="off"
+                    value={telegramTokenInput}
+                    onChange={(e) => setTelegramTokenInput(e.target.value)}
+                    placeholder={
+                      settings.telegramConfig.botTokenConfigured
+                        ? "Token serverda saqlangan. Yangisini kiritib, almashtirishingiz mumkin"
+                        : "123456789:ABCdefGHIjklMNOpqrsTUVwxyz"
                     }
-                    placeholder="123456789:ABCdefGHIjklMNOpqrsTUVwxyz"
                     className="w-full px-3 py-2 border rounded-xl font-mono text-xs"
                   />
+                  <p className="text-[11px] text-gray-500 mt-1">
+                    {settings.telegramConfig.botTokenConfigured
+                      ? "Token serverda xavfsiz saqlangan. Brauzer uni qayta o'qiy olmaydi."
+                      : "Token faqat serverda xavfsiz saqlanadi va brauzerga qaytarilmaydi."}
+                  </p>
                 </div>
 
                 <div>
@@ -787,6 +860,14 @@ export function SettingsPage({ onOpenPricing, onOpenBusinessProfile, onOpenReset
                 )}
 
                 <div className="flex flex-wrap gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleSaveTelegramToken()}
+                    disabled={telegramTokenSaving || !telegramTokenInput.trim()}
+                    className="px-4 py-2.5 min-h-[44px] bg-[#D7F0E5] text-[#173B35] text-xs font-bold rounded-xl disabled:opacity-50"
+                  >
+                    {telegramTokenSaving ? 'Saqlanmoqda...' : 'Tokenni serverga saqlash'}
+                  </button>
                   <button
                     type="button"
                     onClick={handleTestTelegram}

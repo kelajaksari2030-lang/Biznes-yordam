@@ -8,6 +8,7 @@ import { doc, getDoc, setDoc } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType, sanitizeFirestorePayload } from './firebase';
 import { AppSettings } from '../types/modules';
 import { DEFAULT_TELEGRAM_CONFIG } from './telegramService';
+import { sanitizeAppSettings } from './telegramConfigUtils';
 import { DEFAULT_LOYALTY_CONFIG } from './loyaltyService';
 import { DEFAULT_PRINTER_CONFIG } from './barcodePrinterService';
 
@@ -37,16 +38,24 @@ export async function getAppSettings(userId: string): Promise<AppSettings> {
   try {
     const snap = await getDoc(docRef);
     if (snap.exists()) {
-      return { ...DEFAULT_APP_SETTINGS, userId, ...snap.data() } as AppSettings;
+      return sanitizeAppSettings({ ...DEFAULT_APP_SETTINGS, userId, ...snap.data() } as AppSettings);
     }
   } catch (err) {
     handleFirestoreError(err, OperationType.GET, `users/${userId}/settings/appConfig`);
   }
 
-  // Fallback to local storage or defaults
+  // Fallback to local storage or defaults. Any old cached token is removed.
   try {
     const cached = localStorage.getItem(`besto_settings_${userId}`);
-    if (cached) return JSON.parse(cached);
+    if (cached) {
+      const parsed = sanitizeAppSettings(JSON.parse(cached));
+      try {
+        localStorage.setItem(`besto_settings_${userId}`, JSON.stringify(parsed));
+      } catch {
+        // Ignore storage write errors
+      }
+      return parsed;
+    }
   } catch {
     // Ignore
   }
@@ -65,12 +74,12 @@ export async function saveAppSettings(
   const docRef = doc(db, 'users', userId, 'settings', 'appConfig');
   const existing = await getAppSettings(userId);
 
-  const updated: AppSettings = {
+  const updated: AppSettings = sanitizeAppSettings({
     ...existing,
     ...settings,
     userId,
     updatedAt: new Date().toISOString(),
-  };
+  });
 
   try {
     await setDoc(docRef, sanitizeFirestorePayload(updated));

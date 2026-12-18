@@ -1,15 +1,20 @@
 /**
  * BiznesYordam - Telegram Integration Service
- * Securely handles Telegram Bot connection, notification preferences,
- * low stock alerts, and high-value sales notifications.
+ *
+ * The bot token is stored on the backend only. The browser sends the token
+ * once to `POST /api/telegram/config` over HTTPS and can never read it again.
+ * Messages are sent through `POST /api/telegram/send`.
  */
 
 import { doc, getDoc, setDoc } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType, sanitizeFirestorePayload } from './firebase';
+import { db, auth, handleFirestoreError, OperationType, sanitizeFirestorePayload } from './firebase';
+import { getBackendBaseUrl } from './payment';
+import { BACKEND_URL_NOT_CONFIGURED_MESSAGE } from './backendConfig';
 import { TelegramConfig } from '../types/modules';
+import { sanitizeTelegramConfig, toTelegramMetadataPayload } from './telegramConfigUtils';
 
 export const DEFAULT_TELEGRAM_CONFIG: TelegramConfig = {
-  botToken: '',
+  botTokenConfigured: false,
   chatId: '',
   enabled: false,
   notifyLowStock: true,
@@ -20,8 +25,50 @@ export const DEFAULT_TELEGRAM_CONFIG: TelegramConfig = {
   updatedAt: new Date().toISOString(),
 };
 
+async function getCurrentIdToken(): Promise<string> {
+  const currentUser = auth?.currentUser;
+  if (!currentUser) {
+    throw new Error("Foydalanuvchi tizimga kirmagan");
+  }
+  return currentUser.getIdToken();
+}
+
+async function telegramApiRequest<T>(
+  path: string,
+  options?: { method?: 'GET' | 'POST' | 'DELETE'; body?: unknown }
+): Promise<T> {
+  const baseUrl = getBackendBaseUrl();
+  if (!baseUrl) {
+    throw new Error(BACKEND_URL_NOT_CONFIGURED_MESSAGE);
+  }
+  const token = await getCurrentIdToken();
+  let response: Response;
+  try {
+    response = await fetch(`${baseUrl}${path}`, {
+      method: options?.method || 'GET',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: options?.body !== undefined ? JSON.stringify(options.body) : undefined,
+    });
+  } catch {
+    throw new Error("Serverga ulanib bo'lmadi. Internetni tekshirib, qayta urinib ko'ring.");
+  }
+  let data: any = null;
+  try {
+    data = await response.json();
+  } catch {
+    data = null;
+  }
+  if (!response.ok || !data?.success) {
+    throw new Error(data?.message || `So'rovda xatolik yuz berdi (${response.status}).`);
+  }
+  return data as T;
+}
+
 /**
- * Gets Telegram Configuration for user from /users/{userId}/telegramConfig/main
+ * Gets safe Telegram Configuration metadata. Never returns a bot token.
  */
 export async function getTelegramConfig(userId: string): Promise<TelegramConfig> {
   if (!userId) return DEFAULT_TELEGRAM_CONFIG;
@@ -29,7 +76,7 @@ export async function getTelegramConfig(userId: string): Promise<TelegramConfig>
   try {
     const snap = await getDoc(docRef);
     if (snap.exists()) {
-      return { ...DEFAULT_TELEGRAM_CONFIG, ...snap.data() } as TelegramConfig;
+      return sanitizeTelegramConfig({ ...DEFAULT_TELEGRAM_CONFIG, ...snap.data() });
     }
   } catch (err) {
     handleFirestoreError(err, OperationType.GET, `users/${userId}/telegramConfig/main`);
@@ -38,7 +85,7 @@ export async function getTelegramConfig(userId: string): Promise<TelegramConfig>
 }
 
 /**
- * Saves Telegram Configuration
+ * Saves safe Telegram Configuration metadata (no token).
  */
 export async function saveTelegramConfig(
   userId: string,
@@ -48,11 +95,11 @@ export async function saveTelegramConfig(
   const docRef = doc(db, 'users', userId, 'telegramConfig', 'main');
   const existing = await getTelegramConfig(userId);
 
-  const updated: TelegramConfig = {
+  const updated: TelegramConfig = sanitizeTelegramConfig({
     ...existing,
     ...config,
     updatedAt: new Date().toISOString(),
-  };
+  });
 
   try {
     await setDoc(docRef, sanitizeFirestorePayload(updated));
@@ -64,35 +111,66 @@ export async function saveTelegramConfig(
 }
 
 /**
- * Sends a Telegram Message using direct fetch or backend proxy
+ * Sends the bot token to the backend once. The response contains only safe
+ * metadata (botTokenConfigured), never the token.
+ */
+export async function saveTelegramToken(botToken: string): Promise<TelegramConfig> {
+  const data = await telegramApiRequest<{ config: any }>('/api/telegram/config', {
+    method: 'POST',
+    body: { botToken },
+  });
+  return sanitizeTelegramConfig({ ...DEFAULT_TELEGRAM_CONFIG, ...(data.config || {}) });
+}
+
+/**
+ * Updates safe metadata on the backend without touching the stored token.
+ */
+export async function saveTelegramServerConfig(
+  config: Partial<TelegramConfig>
+): Promise<TelegramConfig> {
+  const data = await telegramApiRequest<{ config: any }>('/api/telegram/config', {
+    method: 'POST',
+    body: toTelegramMetadataPayload(config),
+  });
+  return sanitizeTelegramConfig({ ...DEFAULT_TELEGRAM_CONFIG, ...(data.config || {}) });
+}
+
+/** Deletes the stored bot token on the backend. */
+export async function deleteTelegramToken(): Promise<TelegramConfig> {
+  const data = await telegramApiRequest<{ config: any }>('/api/telegram/config', { method: 'DELETE' });
+  return sanitizeTelegramConfig({ ...DEFAULT_TELEGRAM_CONFIG, ...(data.config || {}) });
+}
+
+/** Backward-compatible on-demand migration of a legacy Firestore token. */
+export async function migrateLegacyTelegramToken(): Promise<{
+  migrated: boolean;
+  alreadyMigrated: boolean;
+  botTokenConfigured: boolean;
+}> {
+  const data = await telegramApiRequest<any>('/api/telegram/migrate', { method: 'POST' });
+  return {
+    migrated: Boolean(data.migrated),
+    alreadyMigrated: Boolean(data.alreadyMigrated),
+    botTokenConfigured: Boolean(data.botTokenConfigured),
+  };
+}
+
+/**
+ * Sends a Telegram Message through the backend proxy.
  */
 export async function sendTelegramMessage(
-  botToken: string,
   chatId: string,
   text: string
 ): Promise<{ success: boolean; message?: string }> {
-  if (!botToken || !chatId || !text) {
-    return { success: false, message: "Bot Token va Chat ID to'liq emas" };
+  if (!chatId || !text) {
+    return { success: false, message: "Chat ID va xabar matni to'liq emas" };
   }
-
   try {
-    const url = `https://api.telegram.org/bot${botToken}/sendMessage`;
-    const response = await fetch(url, {
+    await telegramApiRequest('/api/telegram/send', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        chat_id: chatId,
-        text,
-        parse_mode: 'HTML',
-      }),
+      body: { chatId, text },
     });
-
-    const data = await response.json();
-    if (data.ok) {
-      return { success: true };
-    } else {
-      return { success: false, message: data.description || "Telegram API xatoligi" };
-    }
+    return { success: true };
   } catch (err) {
     return { success: false, message: err instanceof Error ? err.message : String(err) };
   }
@@ -109,7 +187,7 @@ export async function checkAndSendLowStockAlert(
   unit: string = 'dona'
 ): Promise<void> {
   const config = await getTelegramConfig(userId);
-  if (!config.enabled || !config.notifyLowStock || !config.botToken || !config.chatId) {
+  if (!config.enabled || !config.notifyLowStock || !config.chatId) {
     return;
   }
 
@@ -118,7 +196,7 @@ export async function checkAndSendLowStockAlert(
     `🔻 Qoldiq: <b>${currentStock} ${unit}</b> (Chegara: ${minThreshold} ${unit})\n` +
     `💡 Iltimos, xomashyo yoki tovar zaxirasini to'ldiring!`;
 
-  await sendTelegramMessage(config.botToken, config.chatId, text);
+  await sendTelegramMessage(config.chatId, text);
 }
 
 /**
@@ -134,7 +212,6 @@ export async function checkAndSendHighSaleAlert(
   if (
     !config.enabled ||
     !config.notifyHighSale ||
-    !config.botToken ||
     !config.chatId ||
     totalAmountUZS < config.highSaleThresholdUZS
   ) {
@@ -147,5 +224,5 @@ export async function checkAndSendHighSaleAlert(
     `💰 Summa: <b>${totalAmountUZS.toLocaleString()} UZS</b>\n` +
     `🚀 Tabriklaymiz, a'lo ko'rsatkich!`;
 
-  await sendTelegramMessage(config.botToken, config.chatId, text);
+  await sendTelegramMessage(config.chatId, text);
 }

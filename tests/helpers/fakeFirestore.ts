@@ -18,7 +18,7 @@ function docPath(collectionName: string, id: string): string {
 
 class FakeDocSnapshot {
   constructor(
-    private readonly id: string,
+    public readonly id: string,
     private readonly value: DocData | undefined
   ) {}
 
@@ -59,6 +59,14 @@ class FakeDocRef {
 
   async update(data: DocData): Promise<void> {
     this.db.writeUpdate(this.path, data);
+  }
+
+  async delete(): Promise<void> {
+    this.db.removePath(this.path);
+  }
+
+  collection(name: string): FakeCollection {
+    return new FakeCollection(this.db, `${this.path}/${name}`);
   }
 }
 

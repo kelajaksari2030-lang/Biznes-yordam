@@ -47,6 +47,15 @@ import {
 import { startTelegramScheduler } from './telegramScheduler.js';
 import { startTelegramBotPolling } from './telegramBotCommands.js';
 import {
+  TelegramTokenError,
+  deleteTelegramSecretForUser,
+  getTelegramConfigMetadata,
+  migrateAllLegacyTelegramTokens,
+  migrateUserTelegramToken,
+  saveTelegramConfigForUser,
+  sendUserTelegramMessage,
+} from './telegramTokenService.js';
+import {
   GEMINI_MODEL,
   GeminiCallOptions,
   GeminiServiceError,
@@ -216,6 +225,90 @@ export function createApp(deps?: AppDependencies) {
   const clickCreateOrderLimiter = createRateLimiter({ windowMs: 60_000, max: 10, keyPrefix: 'click_create' });
   const manualCreateOrderLimiter = createRateLimiter({ windowMs: 60_000, max: 10, keyPrefix: 'manual_create' });
   const manualReceiptLimiter = createRateLimiter({ windowMs: 60_000, max: 5, keyPrefix: 'manual_receipt' });
+  const telegramConfigLimiter = createRateLimiter({ windowMs: 60_000, max: 10, keyPrefix: 'telegram_config' });
+  const telegramSendLimiter = createRateLimiter({ windowMs: 60_000, max: 20, keyPrefix: 'telegram_send' });
+
+  const sendTelegramError = (res: Response, err: any) => {
+    if (err instanceof TelegramTokenError) {
+      return res.status(err.statusCode).json({ success: false, error: err.code, message: err.message });
+    }
+    console.error('[TelegramConfig] error:', err?.name || 'Error');
+    return res.status(500).json({ success: false, error: 'internal', message: "Serverda xatolik yuz berdi." });
+  };
+
+  /**
+   * Per-user Telegram bot configuration.
+   * The bot token is stored server-side only (`telegramSecrets/{uid}`) and is
+   * never returned in a response. The user id always comes from the verified
+   * Firebase ID token, never from the request body.
+   */
+  app.get('/api/telegram/config', authGuard, async (req: AuthenticatedRequest, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const userId = req.user?.uid;
+    if (!userId) return res.status(401).json({ success: false, error: 'unauthenticated' });
+    try {
+      const config = await getTelegramConfigMetadata(adminDb, userId);
+      return res.json({ success: true, config });
+    } catch (err) {
+      return sendTelegramError(res, err);
+    }
+  });
+
+  app.post('/api/telegram/config', authGuard, telegramConfigLimiter, async (req: AuthenticatedRequest, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const userId = req.user?.uid;
+    if (!userId) return res.status(401).json({ success: false, error: 'unauthenticated' });
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    try {
+      const config = await saveTelegramConfigForUser(adminDb, userId, body);
+      return res.json({ success: true, config });
+    } catch (err) {
+      return sendTelegramError(res, err);
+    }
+  });
+
+  app.delete('/api/telegram/config', authGuard, telegramConfigLimiter, async (req: AuthenticatedRequest, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const userId = req.user?.uid;
+    if (!userId) return res.status(401).json({ success: false, error: 'unauthenticated' });
+    try {
+      const config = await deleteTelegramSecretForUser(adminDb, userId);
+      return res.json({ success: true, config });
+    } catch (err) {
+      return sendTelegramError(res, err);
+    }
+  });
+
+  app.post('/api/telegram/migrate', authGuard, telegramConfigLimiter, async (req: AuthenticatedRequest, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const userId = req.user?.uid;
+    if (!userId) return res.status(401).json({ success: false, error: 'unauthenticated' });
+    try {
+      const result = await migrateUserTelegramToken(adminDb, userId);
+      return res.json({ success: true, ...result });
+    } catch (err) {
+      return sendTelegramError(res, err);
+    }
+  });
+
+  app.post('/api/telegram/send', authGuard, telegramSendLimiter, async (req: AuthenticatedRequest, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const userId = req.user?.uid;
+    if (!userId) return res.status(401).json({ success: false, error: 'unauthenticated' });
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    try {
+      const result = await sendUserTelegramMessage(adminDb, userId, {
+        chatId: body.chatId,
+        text: body.text,
+      });
+      if (!result.success) {
+        return res.status(400).json({ success: false, error: 'send_failed', message: result.message || 'Telegram xabari yuborilmadi.' });
+      }
+      return res.json({ success: true });
+    } catch (err) {
+      return sendTelegramError(res, err);
+    }
+  });
 
   app.get('/health', (_req: Request, res: Response) => {
     res.status(200).json({ status: 'ok' });
@@ -780,5 +873,14 @@ if (isDirectEntryInvocation()) {
     console.log(`[BiznesYordam Backend] AI Model: ${GEMINI_MODEL}`);
     startTelegramScheduler();
     startTelegramBotPolling();
+    if (String(process.env.TELEGRAM_MIGRATION_DISABLED || '').toLowerCase() !== 'true') {
+      setTimeout(() => {
+        void migrateAllLegacyTelegramTokens(adminDb).then((res) => {
+          if (res.migrated > 0 || res.failed > 0) {
+            console.log(`[TelegramMigration] scanned=${res.scanned} migrated=${res.migrated} failed=${res.failed}`);
+          }
+        });
+      }, 5_000);
+    }
   });
 }

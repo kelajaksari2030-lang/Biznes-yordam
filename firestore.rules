@@ -29,6 +29,15 @@ service cloud.firestore {
       return resource.data;
     }
 
+    // True when a client-readable document still carries a Telegram bot token.
+    // Such documents must be migrated by the backend before clients can read them.
+    function hasClientTelegramToken(data) {
+      return ('telegramConfig' in data)
+        && data.telegramConfig is map
+        && ('botToken' in data.telegramConfig)
+        && data.telegramConfig.botToken != '';
+    }
+
     // Connection probe test document (SEC-02: restricted to authenticated users)
     match /test/connection {
       allow read: if isSignedIn();
@@ -178,12 +187,16 @@ service cloud.firestore {
         allow delete: if isOwner(userId);
       }
 
-      // NEW MODULE 3: Telegram Config (owner-only, with field type/size checks)
+      // NEW MODULE 3: Telegram Config metadata (owner-only).
+      // The bot token is server-only (telegramSecrets/{uid}); clients can never
+      // read a document that still contains a token and can never write one.
       match /telegramConfig/{configId} {
-        allow get, list: if isOwner(userId);
+        allow get, list: if isOwner(userId)
+          && (!('botToken' in resource.data) || resource.data.botToken == '');
         allow create, update: if isOwner(userId)
           && incoming().size() <= 20
-          && (!('botToken' in incoming()) || (incoming().botToken is string && incoming().botToken.size() <= 256))
+          && (!('botToken' in incoming()) || incoming().botToken == '')
+          && (!('botTokenConfigured' in incoming()) || incoming().botTokenConfigured is bool)
           && (!('chatId' in incoming()) || (incoming().chatId is string && incoming().chatId.size() <= 128))
           && (!('enabled' in incoming()) || incoming().enabled is bool);
         allow delete: if isOwner(userId);
@@ -215,10 +228,17 @@ service cloud.firestore {
         allow delete: if isOwner(userId);
       }
 
-      // SETTINGS (owner-only, bounded document key count)
+      // SETTINGS (owner-only, bounded document key count). A nested
+      // telegramConfig.botToken is never readable or writable by a client.
       match /settings/{settingsId} {
-        allow get, list: if isOwner(userId);
-        allow create, update: if isOwner(userId) && incoming().size() <= 40;
+        allow get, list: if isOwner(userId) && !hasClientTelegramToken(resource.data);
+        allow create, update: if isOwner(userId)
+          && incoming().size() <= 40
+          && !hasClientTelegramToken(incoming())
+          && (!('telegramConfig' in incoming())
+            || !(incoming().telegramConfig is map)
+            || !('botToken' in incoming().telegramConfig)
+            || incoming().telegramConfig.botToken == '');
         allow delete: if isOwner(userId);
       }
     }
@@ -243,6 +263,13 @@ service cloud.firestore {
     match /telegramChats/{chatId} {
       allow read: if request.auth != null && resource.data.userId == request.auth.uid;
       allow write: if false;
+    }
+
+    // Server-only Telegram bot tokens. The backend admin SDK is the only reader
+    // and writer. Client reads and writes are always denied (also covered by
+    // the default-deny rule at the top of this file).
+    match /telegramSecrets/{userId} {
+      allow read, write: if false;
     }
   }
 }

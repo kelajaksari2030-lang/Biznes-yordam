@@ -39,7 +39,7 @@ async function run(): Promise<void> {
 
     const userAOwnedSubcollections: Array<[string, string, Record<string, any>]> = [
       ['settings', 'appConfig', { theme: 'emerald' }],
-      ['telegramConfig', 'main', { botToken: 'secret-token-user-a', chatId: '111', enabled: true }],
+      ['telegramConfig', 'main', { botTokenConfigured: true, chatId: '111', enabled: true }],
       ['usage', '2026-12-18', { userId: 'user-a', adCount: 1 }],
       ['adDrafts', 'draft-a', { userId: 'user-a', content: 'draft' }],
       ['orders', 'order-a', { userId: 'user-a', status: 'confirmed', paymentStatus: 'unpaid' }],
@@ -94,6 +94,21 @@ async function run(): Promise<void> {
         userId: 'user-a',
         chatId: 'chat-a',
         username: 'user_a',
+      });
+      // Legacy documents that still contain a bot token (must be unreadable by clients).
+      await setDoc(doc(db, 'users', 'user-a', 'telegramConfig', 'legacy'), {
+        botToken: 'legacy-mock-token-user-a',
+        chatId: '111',
+        enabled: true,
+      });
+      await setDoc(doc(db, 'users', 'user-a', 'settings', 'legacy'), {
+        theme: 'emerald',
+        telegramConfig: { botToken: 'legacy-mock-token-user-a', chatId: '111' },
+      });
+      // Server-only secret store.
+      await setDoc(doc(db, 'telegramSecrets', 'user-a'), {
+        botToken: 'mock-secret-token-user-a',
+        updatedAt: futureIso,
       });
     });
 
@@ -176,7 +191,16 @@ async function run(): Promise<void> {
     await assertSucceeds(getDoc(doc(userADb, 'users', 'user-a', 'telegramConfig', 'main')));
     await assertSucceeds(updateDoc(doc(userADb, 'users', 'user-a', 'settings', 'appConfig'), { theme: 'dark' }));
     await assertSucceeds(updateDoc(doc(userADb, 'users', 'user-a', 'telegramConfig', 'main'), {
+      botTokenConfigured: true,
+      chatId: '222',
+      enabled: true,
+    }));
+    // Client can never write a bot token into telegramConfig.
+    await assertFails(updateDoc(doc(userADb, 'users', 'user-a', 'telegramConfig', 'main'), {
       botToken: 'secret-token-updated',
+    }));
+    await assertFails(setDoc(doc(userADb, 'users', 'user-a', 'telegramConfig', 'other'), {
+      botToken: 'secret-token-injected',
       chatId: '222',
       enabled: true,
     }));
@@ -185,9 +209,43 @@ async function run(): Promise<void> {
       chatId: '222',
       enabled: true,
     }));
-    const manyTelegramFields: Record<string, any> = { botToken: 'x' };
+    const manyTelegramFields: Record<string, any> = { chatId: '1' };
     for (let i = 0; i < 21; i += 1) manyTelegramFields[`f${i}`] = i;
     await assertFails(setDoc(doc(userADb, 'users', 'user-a', 'telegramConfig', 'other'), manyTelegramFields));
+    console.log('PASS rules: client cannot write a Telegram bot token into telegramConfig');
+
+    // Legacy documents with a bot token are not readable by the owner or anyone else.
+    await assertFails(getDoc(doc(userADb, 'users', 'user-a', 'telegramConfig', 'legacy')));
+    await assertFails(getDoc(doc(userBDb, 'users', 'user-a', 'telegramConfig', 'legacy')));
+    await assertFails(getDoc(doc(adminDb, 'users', 'user-a', 'telegramConfig', 'legacy')));
+    await assertFails(getDoc(doc(userADb, 'users', 'user-a', 'settings', 'legacy')));
+    await assertFails(getDoc(doc(userBDb, 'users', 'user-a', 'settings', 'legacy')));
+    console.log('PASS rules: legacy docs that still hold a bot token are not client-readable');
+
+    // Client cannot write a nested telegramConfig.botToken into settings.
+    await assertFails(updateDoc(doc(userADb, 'users', 'user-a', 'settings', 'appConfig'), {
+      telegramConfig: { botToken: 'secret-token-nested', chatId: '111' },
+    }));
+    await assertFails(setDoc(doc(userADb, 'users', 'user-a', 'settings', 'with-token'), {
+      theme: 'dark',
+      telegramConfig: { botToken: 'secret-token-nested', chatId: '111' },
+    }));
+    await assertSucceeds(updateDoc(doc(userADb, 'users', 'user-a', 'settings', 'appConfig'), {
+      telegramConfig: { botTokenConfigured: true, chatId: '111', enabled: true },
+    }));
+    console.log('PASS rules: client cannot write nested Telegram bot token into settings');
+
+    // Server-only telegramSecrets: no client (owner, other user, admin, anon) can read or write.
+    await assertFails(getDoc(doc(userADb, 'telegramSecrets', 'user-a')));
+    await assertFails(getDocs(collection(userADb, 'telegramSecrets')));
+    await assertFails(getDoc(doc(userBDb, 'telegramSecrets', 'user-a')));
+    await assertFails(getDoc(doc(adminDb, 'telegramSecrets', 'user-a')));
+    await assertFails(getDoc(doc(anonDb, 'telegramSecrets', 'user-a')));
+    await assertFails(setDoc(doc(userADb, 'telegramSecrets', 'user-b'), { botToken: 'injected' }));
+    await assertFails(setDoc(doc(userADb, 'telegramSecrets', 'user-a'), { botToken: 'overwrite' }));
+    await assertFails(deleteDoc(doc(userADb, 'telegramSecrets', 'user-a')));
+    await assertFails(updateDoc(doc(userBDb, 'telegramSecrets', 'user-a'), { botToken: 'stolen' }));
+    console.log('PASS rules: telegramSecrets is server-only (all client reads/writes denied)');
 
     const manySettings: Record<string, any> = { theme: 'dark' };
     for (let i = 0; i < 41; i += 1) manySettings[`f${i}`] = i;

@@ -89,7 +89,8 @@ export interface StaffShift {
 }
 
 export interface TelegramConfig {
-  botToken: string; // Token kept safely
+  /** True when the bot token is stored on the backend (token is never sent to the browser). */
+  botTokenConfigured?: boolean;
   chatId: string;
   enabled: boolean;
   notifyLowStock: boolean;
