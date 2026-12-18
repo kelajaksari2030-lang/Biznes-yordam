@@ -35,6 +35,12 @@ export const generateAd = onCall(
   {
     region: 'asia-southeast1',
     cors: ['https://biznes-yordam.aslamboy927.workers.dev'],
+    // Abuse protection: only calls from the BESTO frontend with a valid
+    // App Check token are accepted. Deploy only after the frontend App Check
+    // site key is configured (see docs/security/phase2-audit-report.md).
+    enforceAppCheck: true,
+    maxInstances: 10,
+    timeoutSeconds: 30,
   },
   async (request) => {
     // 1. Mandatory Firebase Authentication
