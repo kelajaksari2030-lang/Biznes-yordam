@@ -1,8 +1,9 @@
 /**
  * Google sign-in flow helpers.
  *
- * - Desktop browsers: popup first, redirect fallback when popup is blocked/unsupported.
- * - Android/iOS browsers and in-app browsers (Instagram, Facebook, etc.): redirect directly.
+ * - All normal browsers (desktop and mobile): popup first, redirect fallback when popup is blocked/unsupported.
+ *   Redirect on mobile returns no result on some browsers, so popup is preferred everywhere.
+ * - In-app browsers (Telegram, Instagram, etc.) are blocked in AuthContext before sign-in starts.
  * - Redirect result is processed on app start and the previous app page (hash) is restored.
  * - All Firebase Auth errors are mapped to clear Uzbek messages.
  */
@@ -19,7 +20,7 @@ import {
 
 export const POST_LOGIN_RETURN_KEY = 'besto_post_login_return_hash';
 export const PENDING_REDIRECT_KEY = 'besto_google_redirect_pending';
-const IN_APP_BROWSER_PATTERN = /Instagram|FBAN|FBAV|FB_IAB|Messenger|TikTok|Line\/|WhatsApp|Telegram|Snapchat|MicroMessenger/i;
+const IN_APP_BROWSER_PATTERN = /Instagram|FBAN|FBAV|FB_IAB|FB4A|Messenger|TikTok|Line\/|WhatsApp|Telegram|Snapchat|MicroMessenger|; wv\)|WebView|GSA\//i;
 const MOBILE_PATTERN = /Android|iPhone|iPad|iPod|Mobile|SamsungBrowser|Opera Mini|UCBrowser/i;
 
 export type GoogleSignInResult = 'popup' | 'redirect';
@@ -58,9 +59,12 @@ export function isMobileBrowser(userAgent: string = currentUserAgent()): boolean
   return MOBILE_PATTERN.test(userAgent);
 }
 
-/** Android/iOS and in-app browsers use redirect to avoid blocked/unsupported popups. */
+/**
+ * Redirect is used only for in-app browsers. Normal mobile browsers use popup first,
+ * because redirect sign-in often returns no result on mobile (storage isolation).
+ */
 export function shouldUseRedirectFlow(userAgent: string = currentUserAgent()): boolean {
-  return isInAppBrowser(userAgent) || isMobileBrowser(userAgent);
+  return isInAppBrowser(userAgent);
 }
 
 const REDIRECT_FALLBACK_CODES = new Set([

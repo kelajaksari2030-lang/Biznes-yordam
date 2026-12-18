@@ -66,7 +66,7 @@ async function main() {
   }
   pass('Desktop Chrome popup login');
 
-  // 2. Android Chrome uses redirect and stores return page
+  // 2. Android Chrome tries popup first and stores return page on redirect fallback
   {
     let popupCalls = 0;
     let redirectCalls = 0;
@@ -88,20 +88,49 @@ async function main() {
       }) as any,
     });
     assert.equal(isMobileBrowser(ANDROID_CHROME), true);
-    assert.equal(shouldUseRedirectFlow(ANDROID_CHROME), true);
+    assert.equal(shouldUseRedirectFlow(ANDROID_CHROME), false);
     const result = await coordinator.signIn();
-    assert.equal(result, 'redirect');
-    assert.equal(popupCalls, 0);
+    assert.equal(result, 'popup');
+    assert.equal(popupCalls, 1);
+    assert.equal(redirectCalls, 0);
+    assert.equal(remembered, 0);
+
+    // When the mobile popup is blocked, redirect fallback still remembers the return page
+    const fallbackCoordinator = createGoogleSignInCoordinator({
+      auth: fakeAuth,
+      provider: fakeProvider,
+      resolver: fakeResolver,
+      userAgent: ANDROID_CHROME,
+      rememberReturnPath: () => {
+        remembered += 1;
+      },
+      popup: (async () => {
+        const err: any = new Error('Popup blocked');
+        err.code = 'auth/popup-blocked';
+        throw err;
+      }) as any,
+      redirect: (async () => {
+        redirectCalls += 1;
+      }) as any,
+    });
+    const fallbackResult = await fallbackCoordinator.signIn();
+    assert.equal(fallbackResult, 'redirect');
     assert.equal(redirectCalls, 1);
     assert.equal(remembered, 1);
   }
-  pass('Android Chrome login via redirect');
+  pass('Android Chrome login via popup with redirect fallback');
 
   // 3. Instagram in-app browser detected and uses redirect
   {
     assert.equal(isInAppBrowser(INSTAGRAM_ANDROID), true);
     assert.equal(isInAppBrowser(INSTAGRAM_IOS), true);
     assert.equal(isInAppBrowser(DESKTOP_CHROME), false);
+    assert.equal(
+      isInAppBrowser(
+        'Mozilla/5.0 (Linux; Android 13; SM-G991B; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/120.0.0.0 Mobile Safari/537.36'
+      ),
+      true
+    );
     assert.equal(shouldUseRedirectFlow(INSTAGRAM_ANDROID), true);
 
     let popupCalls = 0;
