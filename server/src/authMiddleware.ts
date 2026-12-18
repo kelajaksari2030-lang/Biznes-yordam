@@ -54,7 +54,7 @@ export async function requireFirebaseAuth(
   }
 
   try {
-    const decodedToken = await adminAuth.verifyIdToken(token);
+    const decodedToken = await adminAuth.verifyIdToken(token, true);
     req.user = decodedToken;
     next();
   } catch (error: any) {
