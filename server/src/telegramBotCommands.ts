@@ -79,41 +79,58 @@ export async function linkChatByCode(params: {
   }
 
   const codeRef = db.collection('telegramLinkCodes').doc(code);
-  const snap = await codeRef.get();
-  if (!snap.exists) {
-    return { ok: false, text: "Kod topilmadi. Saytda yangi kod oling va qayta urinib ko'ring." };
-  }
-  const data = snap.data() || {};
-  const expiresAt = data.expiresAt;
-  const nowMs = (params.now || new Date()).getTime();
-  let expiresMs = 0;
-  if (expiresAt && typeof expiresAt.toMillis === 'function') {
-    expiresMs = expiresAt.toMillis();
-  } else if (expiresAt instanceof Date) {
-    expiresMs = expiresAt.getTime();
-  } else if (typeof expiresAt === 'number') {
-    expiresMs = expiresAt;
-  }
-  if (data.status !== 'pending' || !Number.isFinite(expiresMs) || expiresMs <= nowMs) {
-    return { ok: false, text: "Kodning muddati tugagan yoki allaqachon ishlatilgan. Saytda yangi kod oling." };
-  }
-
   const chatId = String(chat.id);
-  await db.collection('telegramChats').doc(chatId).set(
-    {
-      userId: String(data.userId || ''),
-      username: chat.username || '',
-      firstName: chat.first_name || '',
-      linkedAt: new Date(nowMs),
-    },
-    { merge: true }
-  );
-  await codeRef.set({ status: 'linked', linkedAt: new Date(nowMs) }, { merge: true });
+  const chatRef = db.collection('telegramChats').doc(chatId);
+  const nowMs = (params.now || new Date()).getTime();
 
-  return {
-    ok: true,
-    text: "✅ Hisobingiz ulandi!\nEndi /today yozsangiz, bugungi reja va hisobotni yuboraman.",
+  // The code check, chat link and code consumption must be one atomic unit.
+  // Otherwise two chats can use the same code at the same time.
+  const link = async (transaction: any): Promise<{ ok: boolean; text: string }> => {
+    const snap = await transaction.get(codeRef);
+    if (!snap.exists) {
+      return { ok: false, text: "Kod topilmadi. Saytda yangi kod oling va qayta urinib ko'ring." };
+    }
+    const data = snap.data() || {};
+    const expiresAt = data.expiresAt;
+    let expiresMs = 0;
+    if (expiresAt && typeof expiresAt.toMillis === 'function') {
+      expiresMs = expiresAt.toMillis();
+    } else if (expiresAt instanceof Date) {
+      expiresMs = expiresAt.getTime();
+    } else if (typeof expiresAt === 'number') {
+      expiresMs = expiresAt;
+    }
+    if (data.status !== 'pending' || !Number.isFinite(expiresMs) || expiresMs <= nowMs) {
+      return { ok: false, text: "Kodning muddati tugagan yoki allaqachon ishlatilgan. Saytda yangi kod oling." };
+    }
+
+    const userId = String(data.userId || '');
+    if (!userId) {
+      return { ok: false, text: "Kod egasi topilmadi. Saytda yangi kod oling." };
+    }
+
+    transaction.set(
+      chatRef,
+      {
+        userId,
+        username: chat.username || '',
+        firstName: chat.first_name || '',
+        linkedAt: new Date(nowMs),
+      },
+      { merge: true }
+    );
+    transaction.set(codeRef, { status: 'linked', linkedAt: new Date(nowMs) }, { merge: true });
+
+    return {
+      ok: true,
+      text: "✅ Hisobingiz ulandi!\nEndi /today yozsangiz, bugungi reja va hisobotni yuboraman.",
+    };
   };
+
+  if (typeof db.runTransaction === 'function') {
+    return db.runTransaction(link);
+  }
+  return link({ get: (ref: any) => ref.get(), set: (ref: any, data: any, opts: any) => ref.set(data, opts) });
 }
 
 export async function handleTelegramMessage(params: {
