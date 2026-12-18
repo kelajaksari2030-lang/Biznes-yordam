@@ -14,6 +14,7 @@ import { PlanEntitlements, isAdminUser, SimulatedTier } from '../config/plans';
 import { UserProfile, DailyUsageDoc } from '../types/firestore';
 import { resolveEffectivePlan } from '../utils/subscriptionAuthorization';
 import { clearAllUserBusinessCaches, clearLegacyUnscopedCaches } from '../utils/userCache';
+import { getTodayTashkentDateKey } from '../utils/tashkentDate';
 
 interface AuthContextType {
   user: User | null;
@@ -260,7 +261,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const updateDailyUsageCount = useCallback((count: number) => {
     setDailyUsage((prev) => {
       const nowIso = new Date().toISOString();
-      const dateKey = nowIso.split('T')[0];
+      const dateKey = getTodayTashkentDateKey();
       if (!prev) {
         return {
           id: dateKey,

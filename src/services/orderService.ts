@@ -11,7 +11,6 @@ import {
   collection,
   doc,
   getDocs,
-  setDoc,
   deleteDoc,
   updateDoc,
   query,
@@ -20,6 +19,7 @@ import {
   getDoc,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType, logFirestoreOp, sanitizeFirestorePayload } from './firebase';
+import { checkAndSendHighSaleAlert, checkAndSendLowStockAlert } from './telegramService';
 import { Order, OrderItem, OrderStatus, OrderPaymentStatus, DeductedStockItem } from '../types/business';
 import { Product } from '../types/inventory';
 import { Customer } from '../types/crm';
@@ -251,6 +251,27 @@ export async function getOrders(userId: string): Promise<Order[]> {
   }
 }
 
+async function hashIdempotencyKey(key: string): Promise<string> {
+  const bytes = new TextEncoder().encode(key);
+  const subtle = globalThis.crypto?.subtle;
+  if (subtle) {
+    try {
+      const digest = await subtle.digest('SHA-256', bytes);
+      return Array.from(new Uint8Array(digest))
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('');
+    } catch {
+      // Fall back to the deterministic hash below.
+    }
+  }
+  let hash = 2166136261;
+  for (let i = 0; i < key.length; i += 1) {
+    hash ^= key.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0');
+}
+
 /**
  * Creates a new order at /users/{userId}/orders/{orderId}
  * Verifies that the customer belongs to the user.
@@ -272,10 +293,13 @@ export async function createOrder(
   const { processedItems, totalAmount, totalCost, totalProfit } = calculateOrderFinancials(input.items);
 
   const ordersRef = collection(db, 'users', userId, 'orders');
-  const newOrderDoc = doc(ordersRef);
+  const idempotencyKey = (input.idempotencyKey || '').trim();
+  const targetDocRef = idempotencyKey
+    ? doc(ordersRef, `idem_${await hashIdempotencyKey(idempotencyKey)}`)
+    : doc(ordersRef);
   const now = new Date().toISOString();
   const orderNumber = `ORD-${Date.now().toString().slice(-6)}`;
-  const docPath = `users/${userId}/orders/${newOrderDoc.id}`;
+  const docPath = `users/${userId}/orders/${targetDocRef.id}`;
 
   const paymentStatus = input.paymentStatus || 'unpaid';
   let initialPaidAmount = 0;
@@ -288,7 +312,7 @@ export async function createOrder(
   }
 
   const orderData: Order = {
-    id: newOrderDoc.id,
+    id: targetDocRef.id,
     userId,
     orderNumber,
     customerId: input.customerId,
@@ -302,7 +326,7 @@ export async function createOrder(
     paymentStatus,
     paidAmount: initialPaidAmount,
     stockDeducted: false,
-    idempotencyKey: input.idempotencyKey || undefined,
+    idempotencyKey: idempotencyKey || undefined,
     notes: input.notes?.trim() || '',
     createdAt: now,
     confirmedAt: null,
@@ -312,15 +336,28 @@ export async function createOrder(
   };
 
   try {
-    await setDoc(newOrderDoc, sanitizeFirestorePayload(orderData));
+    const savedOrder = await runTransaction(db, async (tx) => {
+      // IDEMPOTENCY: bir xil kalit bir xil hujjat ID sini beradi. Mavjud
+      // buyurtma qaytariladi, ikkinchi nusxa yaratilmaydi (o'qish yozishdan oldin).
+      const existingSnap = await tx.get(targetDocRef);
+      if (idempotencyKey && existingSnap.exists()) {
+        return {
+          id: existingSnap.id,
+          ...existingSnap.data(),
+        } as Order;
+      }
+
+      tx.set(targetDocRef, sanitizeFirestorePayload(orderData));
+      return orderData;
+    });
     logFirestoreOp(OperationType.CREATE, docPath);
 
     // If autoConfirm requested, execute atomic stock deduction
     if (options?.autoConfirm) {
-      return await confirmOrder(userId, newOrderDoc.id);
+      return await confirmOrder(userId, savedOrder.id);
     }
 
-    return orderData;
+    return savedOrder;
   } catch (err: unknown) {
     handleFirestoreError(err, OperationType.CREATE, docPath);
     const errMsg = err instanceof Error ? err.message : String(err);
@@ -344,9 +381,13 @@ export async function confirmOrder(userId: string, orderId: string): Promise<Ord
   }
 
   const orderRef = doc(db, 'users', userId, 'orders', orderId);
+  let didConfirm = false;
+  const lowStockAlerts: Array<{ productName: string; currentStock: number; minThreshold: number; unit: string }> = [];
 
   try {
     const updatedOrder = await runTransaction(db, async (tx) => {
+      didConfirm = false;
+      lowStockAlerts.length = 0;
       // ==========================================
       // PHASE 1: ALL READS FIRST (Strict Firestore rule)
       // ==========================================
@@ -498,6 +539,15 @@ export async function confirmOrder(userId: string, orderId: string): Promise<Ord
         const prodData = loadedProducts.get(prodId)!;
         const currentQty = Number(prodData.quantity) || 0;
         const newQty = currentQty - ded.requiredQty;
+        const minThreshold = Number(prodData.minStockAlert) || 0;
+        if (newQty <= minThreshold) {
+          lowStockAlerts.push({
+            productName: ded.name,
+            currentStock: newQty,
+            minThreshold,
+            unit: ded.unit,
+          });
+        }
 
         const prodRef = doc(db, 'users', userId, 'products', prodId);
         tx.update(prodRef, sanitizeFirestorePayload({
@@ -524,6 +574,7 @@ export async function confirmOrder(userId: string, orderId: string): Promise<Ord
       });
 
       tx.update(orderRef, orderUpdatePayload);
+      didConfirm = true;
 
       return {
         ...orderData,
@@ -532,6 +583,26 @@ export async function confirmOrder(userId: string, orderId: string): Promise<Ord
     });
 
     logFirestoreOp(OperationType.WRITE, `users/${userId}/orders/${orderId}`);
+
+    if (didConfirm) {
+      void checkAndSendHighSaleAlert(
+        userId,
+        updatedOrder.orderNumber || updatedOrder.id,
+        updatedOrder.customerName || '',
+        Number(updatedOrder.totalAmount) || 0
+      ).catch((err: any) => console.warn('[Orders] High sale Telegram alert failed:', err?.message || err));
+
+      for (const alert of lowStockAlerts) {
+        void checkAndSendLowStockAlert(
+          userId,
+          alert.productName,
+          alert.currentStock,
+          alert.minThreshold,
+          alert.unit
+        ).catch((err: any) => console.warn('[Orders] Low stock Telegram alert failed:', err?.message || err));
+      }
+    }
+
     return updatedOrder;
   } catch (err: any) {
     handleFirestoreError(err, OperationType.WRITE, `users/${userId}/orders/${orderId}`);
