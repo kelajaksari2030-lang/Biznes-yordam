@@ -12,11 +12,9 @@ import {
   doc,
   getDocs,
   deleteDoc,
-  updateDoc,
   query,
   orderBy,
   runTransaction,
-  getDoc,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType, logFirestoreOp, sanitizeFirestorePayload } from './firebase';
 import { checkAndSendHighSaleAlert, checkAndSendLowStockAlert } from './telegramService';
@@ -730,7 +728,9 @@ export async function cancelOrder(userId: string, orderId: string): Promise<Orde
 }
 
 /**
- * Updates order payment status ('unpaid', 'partially_paid', 'paid')
+ * Updates order payment status ('unpaid', 'partially_paid', 'paid') atomically.
+ * Reads and writes happen in one transaction, so concurrent updates cannot
+ * race or overwrite a newer order state.
  */
 export async function updateOrderPaymentStatus(
   userId: string,
@@ -742,39 +742,40 @@ export async function updateOrderPaymentStatus(
 
   const docPath = `users/${userId}/orders/${orderId}`;
   const orderRef = doc(db, 'users', userId, 'orders', orderId);
-  const now = new Date().toISOString();
 
   try {
-    const orderSnap = await getDoc(orderRef);
-    if (!orderSnap.exists()) {
-      throw new Error("Buyurtma topilmadi");
-    }
+    await runTransaction(db, async (tx) => {
+      const orderSnap = await tx.get(orderRef);
+      if (!orderSnap.exists()) {
+        throw new Error("Buyurtma topilmadi");
+      }
 
-    const orderData = orderSnap.data() as Order;
-    if (orderData.userId !== userId) {
-      throw new Error("Ruxsat berilmagan: Buyurtma sizga tegishli emas");
-    }
+      const orderData = orderSnap.data() as Order;
+      if (orderData.userId !== userId) {
+        throw new Error("Ruxsat berilmagan: Buyurtma sizga tegishli emas");
+      }
 
-    let newPaidAmount = 0;
-    if (paymentStatus === 'paid') {
-      newPaidAmount = orderData.totalAmount || 0;
-    } else if (paymentStatus === 'partially_paid') {
-      if (typeof paidAmount === 'number') {
-        newPaidAmount = Math.min(orderData.totalAmount || 0, Math.max(0, paidAmount));
-      } else if (typeof orderData.paidAmount === 'number') {
-        newPaidAmount = orderData.paidAmount;
+      let newPaidAmount = 0;
+      if (paymentStatus === 'paid') {
+        newPaidAmount = orderData.totalAmount || 0;
+      } else if (paymentStatus === 'partially_paid') {
+        if (typeof paidAmount === 'number') {
+          newPaidAmount = Math.min(orderData.totalAmount || 0, Math.max(0, paidAmount));
+        } else if (typeof orderData.paidAmount === 'number') {
+          newPaidAmount = orderData.paidAmount;
+        } else {
+          newPaidAmount = 0;
+        }
       } else {
+        // 'unpaid'
         newPaidAmount = 0;
       }
-    } else {
-      // 'unpaid'
-      newPaidAmount = 0;
-    }
 
-    await updateDoc(orderRef, {
-      paymentStatus,
-      paidAmount: newPaidAmount,
-      updatedAt: now,
+      tx.update(orderRef, {
+        paymentStatus,
+        paidAmount: newPaidAmount,
+        updatedAt: new Date().toISOString(),
+      });
     });
     logFirestoreOp(OperationType.UPDATE, docPath);
   } catch (err: unknown) {
@@ -785,7 +786,7 @@ export async function updateOrderPaymentStatus(
 }
 
 /**
- * Marks order as delivered
+ * Marks order as delivered atomically. Repeated calls are idempotent.
  */
 export async function deliverOrder(userId: string, orderId: string): Promise<void> {
   if (!userId || !orderId) return;
@@ -794,33 +795,35 @@ export async function deliverOrder(userId: string, orderId: string): Promise<voi
   const orderRef = doc(db, 'users', userId, 'orders', orderId);
 
   try {
-    const orderSnap = await getDoc(orderRef);
-    if (!orderSnap.exists()) {
-      throw new Error("Buyurtma topilmadi");
-    }
+    await runTransaction(db, async (tx) => {
+      const orderSnap = await tx.get(orderRef);
+      if (!orderSnap.exists()) {
+        throw new Error("Buyurtma topilmadi");
+      }
 
-    const orderData = orderSnap.data() as Order;
-    if (orderData.userId !== userId) {
-      throw new Error("Ruxsat berilmagan: Ushbu buyurtma sizga tegishli emas");
-    }
+      const orderData = orderSnap.data() as Order;
+      if (orderData.userId !== userId) {
+        throw new Error("Ruxsat berilmagan: Ushbu buyurtma sizga tegishli emas");
+      }
 
-    if (orderData.status === 'delivered') {
-      return; // Idempotent
-    }
+      if (orderData.status === 'delivered') {
+        return; // Idempotent
+      }
 
-    if (orderData.status === 'cancelled') {
-      throw new Error("Bekor qilingan buyurtmani yetkazildi deb belgilab bo'lmaydi");
-    }
+      if (orderData.status === 'cancelled') {
+        throw new Error("Bekor qilingan buyurtmani yetkazildi deb belgilab bo'lmaydi");
+      }
 
-    if (orderData.status === 'draft' || !orderData.stockDeducted) {
-      throw new Error("Buyurtma hali tasdiqlanmagan va tovarlar ombordan yechilmagan. Avval buyurtmani tasdiqlang.");
-    }
+      if (orderData.status === 'draft' || !orderData.stockDeducted) {
+        throw new Error("Buyurtma hali tasdiqlanmagan va tovarlar ombordan yechilmagan. Avval buyurtmani tasdiqlang.");
+      }
 
-    const now = new Date().toISOString();
-    await updateDoc(orderRef, {
-      status: 'delivered',
-      deliveredAt: now,
-      updatedAt: now,
+      const now = new Date().toISOString();
+      tx.update(orderRef, {
+        status: 'delivered',
+        deliveredAt: now,
+        updatedAt: now,
+      });
     });
     logFirestoreOp(OperationType.UPDATE, docPath);
   } catch (err: unknown) {
