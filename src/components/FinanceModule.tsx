@@ -36,6 +36,12 @@ import {
 import { getOrders } from '../services/orderService';
 import { getBusinessProfile } from '../services/businessService';
 import { buildFinanceReportCsv, downloadCsv } from '../utils/exportCsv';
+import {
+  getMonthStartDateKey,
+  getTashkentDateKey,
+  getTodayTashkentDateKey,
+  getWeekStartDateKey,
+} from '../utils/tashkentDate';
 import { canExportFinancialReports } from '../config/plans';
 
 type DatePreset = 'all' | 'today' | 'this_week' | 'this_month' | 'custom';
@@ -64,7 +70,7 @@ export const FinanceModule: React.FC = () => {
   const [editingTransaction, setEditingTransaction] = useState<FinancialTransaction | null>(null);
   const [formCategory, setFormCategory] = useState<ExpenseCategory>('ijara');
   const [formAmount, setFormAmount] = useState('');
-  const [formDate, setFormDate] = useState(new Date().toISOString().slice(0, 10));
+  const [formDate, setFormDate] = useState(getTodayTashkentDateKey());
   const [formDescription, setFormDescription] = useState('');
   const [formErrors, setFormErrors] = useState<string[]>([]);
   const [submittingForm, setSubmittingForm] = useState(false);
@@ -100,24 +106,18 @@ export const FinanceModule: React.FC = () => {
 
   // Determine active date range boundaries based on preset
   const activeDateRange = useMemo(() => {
-    const todayStr = new Date().toISOString().slice(0, 10);
+    const todayStr = getTodayTashkentDateKey();
 
     if (datePreset === 'today') {
       return { startDate: todayStr, endDate: todayStr };
     }
 
     if (datePreset === 'this_week') {
-      const d = new Date();
-      const day = d.getDay();
-      const diff = d.getDate() - day + (day === 0 ? -6 : 1); // Monday
-      const monday = new Date(d.setDate(diff)).toISOString().slice(0, 10);
-      return { startDate: monday, endDate: todayStr };
+      return { startDate: getWeekStartDateKey(todayStr), endDate: todayStr };
     }
 
     if (datePreset === 'this_month') {
-      const d = new Date();
-      const firstDay = new Date(d.getFullYear(), d.getMonth(), 1).toISOString().slice(0, 10);
-      return { startDate: firstDay, endDate: todayStr };
+      return { startDate: getMonthStartDateKey(todayStr), endDate: todayStr };
     }
 
     if (datePreset === 'custom') {
@@ -185,7 +185,7 @@ export const FinanceModule: React.FC = () => {
   // Formatted date range label for UI and CSV export
   const dateRangeLabel = useMemo(() => {
     if (datePreset === 'today') {
-      const todayStr = new Date().toISOString().slice(0, 10);
+      const todayStr = getTodayTashkentDateKey();
       return `Bugun (${todayStr})`;
     }
     if (datePreset === 'this_week') {
@@ -209,7 +209,7 @@ export const FinanceModule: React.FC = () => {
     const end = activeDateRange.endDate || '2099-12-31';
     return orders.filter((o) => {
       if (o.status === 'cancelled') return false;
-      const orderDate = o.createdAt ? o.createdAt.slice(0, 10) : '';
+      const orderDate = o.createdAt ? getTashkentDateKey(o.createdAt) : '';
       return orderDate >= start && orderDate <= end;
     });
   }, [orders, activeDateRange]);
@@ -269,7 +269,7 @@ export const FinanceModule: React.FC = () => {
     setEditingTransaction(null);
     setFormCategory('ijara');
     setFormAmount('');
-    setFormDate(new Date().toISOString().slice(0, 10));
+    setFormDate(getTodayTashkentDateKey());
     setFormDescription('');
     setFormErrors([]);
     setIsModalOpen(true);
@@ -280,7 +280,7 @@ export const FinanceModule: React.FC = () => {
     setEditingTransaction(tx);
     setFormCategory((tx.category as ExpenseCategory) || 'boshqa');
     setFormAmount(tx.amount.toString());
-    setFormDate(tx.date || new Date().toISOString().slice(0, 10));
+    setFormDate(tx.date || getTodayTashkentDateKey());
     setFormDescription(tx.description || '');
     setFormErrors([]);
     setIsModalOpen(true);
@@ -950,7 +950,7 @@ export const FinanceModule: React.FC = () => {
                 onClick={() => setExpenseToDelete(null)}
                 className="p-1.5 text-gray-400 hover:text-gray-700 rounded-lg"
               >
-                <X className="w-4 h-4" />
+                <X className="w-3.5 h-3.5" />
               </button>
             </div>
             <p className="text-xs text-[#55756E] leading-relaxed">
