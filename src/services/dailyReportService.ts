@@ -6,6 +6,7 @@
 
 import { Order } from '../types/business';
 import { Product } from '../types/inventory';
+import { getTashkentDateKey, getTodayTashkentDateKey } from '../utils/tashkentDate';
 
 export interface DailyReportInput {
   companyName?: string;
@@ -33,7 +34,7 @@ function formatSom(value: number): string {
 /** Toshkent vaqti bo'yicha bugungi sana (YYYY-MM-DD) */
 export function getTodayTashkentDate(): string {
   try {
-    return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tashkent' }).format(new Date());
+    return getTodayTashkentDateKey();
   } catch {
     return new Date().toISOString().slice(0, 10);
   }
@@ -57,7 +58,7 @@ export function buildDailyReport(input: DailyReportInput): DailyReport {
 
   for (const order of orders) {
     if (order.status === 'cancelled') continue;
-    const orderDate = (order.createdAt || '').slice(0, 10);
+    const orderDate = order.createdAt ? getTashkentDateKey(order.createdAt) : '';
     if (orderDate !== date) continue;
 
     orderCount += 1;

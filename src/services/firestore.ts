@@ -18,6 +18,7 @@ import {
 } from 'firebase/firestore';
 import { User } from 'firebase/auth';
 import { db, handleFirestoreError, OperationType, logFirestoreOp } from './firebase';
+import { getTodayTashkentDateKey } from '../utils/tashkentDate';
 import {
   UserProfile,
   DailyUsageDoc,
@@ -26,13 +27,7 @@ import {
   CustomTemplateDoc,
 } from '../types/firestore';
 
-export const getTodayDateKey = (): string => {
-  const now = new Date();
-  const year = now.getFullYear();
-  const month = String(now.getMonth() + 1).padStart(2, '0');
-  const day = String(now.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-};
+export const getTodayDateKey = (): string => getTodayTashkentDateKey();
 
 /**
  * Fetch authoritative user profile from Firestore

@@ -15,6 +15,7 @@ import {
 import { db, handleFirestoreError, OperationType, logFirestoreOp, sanitizeFirestorePayload } from './firebase';
 import { Debt, DebtInput, DebtStats } from '../types/debts';
 import { readScopedCache, writeScopedCache } from '../utils/userCache';
+import { getTodayTashkentDateKey } from '../utils/tashkentDate';
 
 const CACHE_KEY = 'debts';
 
@@ -30,7 +31,7 @@ export function isDebtPaid(debt: Pick<Debt, 'amount' | 'paidAmount'>): boolean {
 export function isDebtOverdue(debt: Pick<Debt, 'amount' | 'paidAmount' | 'dueDate'>, today?: string): boolean {
   if (isDebtPaid(debt)) return false;
   if (!debt.dueDate) return false;
-  const todayKey = today || new Date().toISOString().slice(0, 10);
+  const todayKey = today || getTodayTashkentDateKey();
   return debt.dueDate.slice(0, 10) < todayKey;
 }
 

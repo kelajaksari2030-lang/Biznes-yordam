@@ -25,6 +25,7 @@ import {
   Order,
 } from '../types/business';
 import { readScopedCache, writeScopedCache } from '../utils/userCache';
+import { getTashkentDateKey } from '../utils/tashkentDate';
 
 export interface FinanceSummaryMetrics {
   paidRevenue: number;         // Real qabul qilingan to'lovlar yig'indisi
@@ -235,12 +236,12 @@ export function calculateFinanceMetrics(
     const end = dateRange.endDate || '2099-12-31';
 
     filteredOrders = orders.filter((o) => {
-      const orderDate = o.createdAt ? o.createdAt.slice(0, 10) : '';
+      const orderDate = o.createdAt ? getTashkentDateKey(o.createdAt) : '';
       return orderDate >= start && orderDate <= end;
     });
 
     filteredTx = transactions.filter((t) => {
-      const txDate = t.date || (t.createdAt ? t.createdAt.slice(0, 10) : '');
+      const txDate = t.date || (t.createdAt ? getTashkentDateKey(t.createdAt) : '');
       return txDate >= start && txDate <= end;
     });
   }
