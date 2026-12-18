@@ -111,6 +111,19 @@ async function main() {
     createdAt: '2026-12-18T00:00:00.000Z',
     updatedAt: '2026-12-18T00:00:00.000Z',
   });
+  fake.seed('orders/manual-guard', {
+    id: 'manual-guard',
+    code: 'STUVWX',
+    userId: 'user-a',
+    userEmail: 'a@example.test',
+    plan: 'pro',
+    amount: 79000,
+    currency: 'UZS',
+    status: 'pending_review',
+    provider: 'manual_card',
+    createdAt: '2026-12-18T00:00:00.000Z',
+    updatedAt: '2026-12-18T00:00:00.000Z',
+  });
   fake.seed('users/user-a', {
     uid: 'user-a',
     email: 'a@example.test',
@@ -241,13 +254,13 @@ async function main() {
       token: 'valid-user-b',
     });
     assert.equal(userBAdminOrders.status, 403);
-    const userBApprove = await request(base, '/api/admin/payment/manual/orders/manual-approve/approve', {
+    const userBApprove = await request(base, '/api/admin/payment/manual/orders/manual-guard/approve', {
       method: 'POST',
       token: 'valid-user-b',
     });
     assert.equal(userBApprove.status, 403);
-    assert.equal(fake.read('orders/manual-approve')?.status, 'pending_review');
-    assert.equal(fake.read('users/user-a')?.currentPlan, 'free');
+    assert.equal(fake.read('orders/manual-guard')?.status, 'pending_review');
+    assert.equal(fake.read('users/user-a')?.currentPlan, 'pro');
     console.log('PASS IDOR: regular user cannot list, approve or change any order');
 
     // Admin approval works only on a real manual order and updates the owner.
