@@ -5,6 +5,7 @@ import {
   completeGoogleRedirectSignIn,
   createGoogleSignInCoordinator,
   mapGoogleAuthError,
+  isInAppBrowser,
   rememberLoginReturnTarget,
   restoreLoginReturnTarget,
 } from '../services/googleAuth';
@@ -19,6 +20,7 @@ interface AuthContextType {
   userProfile: UserProfile | null;
   dailyUsage: DailyUsageDoc | null;
   loading: boolean;
+  isSigningIn: boolean;
   isConfigured: boolean;
   configStatus: FirebaseConfigStatus;
   currentPlan: PlanEntitlements;
@@ -43,6 +45,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
   const [dailyUsage, setDailyUsage] = useState<DailyUsageDoc | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
+  // Sign-in progress is kept separate from the initial bootstrap loader.
+  // Using `loading` here unmounted the landing page and hid auth errors.
+  const [isSigningIn, setIsSigningIn] = useState<boolean>(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [isAdminClaim, setIsAdminClaim] = useState<boolean>(false);
   const lastUidRef = useRef<string | null>(null);
@@ -194,6 +199,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return;
     }
 
+    // Google blocks OAuth inside embedded webviews (Telegram, Instagram, etc.).
+    // Show a clear message instead of opening a blank page and returning silently.
+    if (isInAppBrowser()) {
+      setAuthError(
+        "Google orqali kirish ichki brauzerda (Telegram, Instagram va h.k.) ishlamaydi. Sahifani Chrome yoki Safari brauzerida oching yoki ilova menyusidan 'Brauzerda ochish'ni tanlang."
+      );
+      return;
+    }
+
     if (!signInCoordinatorRef.current) {
       signInCoordinatorRef.current = createGoogleSignInCoordinator({
         auth,
@@ -204,7 +218,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     try {
-      setLoading(true);
+      setIsSigningIn(true);
       await signInCoordinatorRef.current.signIn();
       // Popup flow: onAuthStateChanged handles user state & profile sync.
       // Redirect flow: page navigates away and the redirect result is handled on return.
@@ -212,7 +226,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       console.error('Google Sign-in error:', error);
       setAuthError(mapGoogleAuthError(error));
     } finally {
-      setLoading(false);
+      setIsSigningIn(false);
     }
   };
 
@@ -275,6 +289,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         userProfile,
         dailyUsage,
         loading,
+        isSigningIn,
         isConfigured,
         configStatus,
         currentPlan,

@@ -51,15 +51,22 @@ const getMetaEnv = (key: string): string => {
   return '';
 };
 
-// Support Vite environment variables for production deployments while locking Project and Database IDs
+// All Firebase keys must belong to the same fixed project. Partial env overrides
+// (or keys from another project) caused Google sign-in to fail silently, so env
+// values are used only when the env names the same project; otherwise the
+// bundled provisioned config is the single source of truth.
+const envProjectId = getMetaEnv('VITE_FIREBASE_PROJECT_ID');
+const allowEnvOverrides = envProjectId === TARGET_PROJECT_ID;
+
 export const firebaseConfig = {
-  apiKey: getMetaEnv('VITE_FIREBASE_API_KEY') || appletConfig.apiKey,
+  apiKey: (allowEnvOverrides && getMetaEnv('VITE_FIREBASE_API_KEY')) || appletConfig.apiKey,
   authDomain: `${TARGET_PROJECT_ID}.firebaseapp.com`,
   projectId: TARGET_PROJECT_ID,
-  appId: getMetaEnv('VITE_FIREBASE_APP_ID') || appletConfig.appId,
+  appId: (allowEnvOverrides && getMetaEnv('VITE_FIREBASE_APP_ID')) || appletConfig.appId,
   firestoreDatabaseId: TARGET_DATABASE_ID,
   storageBucket: `${TARGET_PROJECT_ID}.firebasestorage.app`,
-  messagingSenderId: getMetaEnv('VITE_FIREBASE_MESSAGING_SENDER_ID') || appletConfig.messagingSenderId,
+  messagingSenderId:
+    (allowEnvOverrides && getMetaEnv('VITE_FIREBASE_MESSAGING_SENDER_ID')) || appletConfig.messagingSenderId,
 };
 
 

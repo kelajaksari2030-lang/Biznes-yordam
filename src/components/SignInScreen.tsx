@@ -12,7 +12,7 @@ import { useAuth } from '../context/AuthContext';
 import { PLANS } from '../config/plans';
 
 export const SignInScreen: React.FC = () => {
-  const { isConfigured, configStatus, signInWithGoogle, loading, authError, clearAuthError } = useAuth();
+  const { isConfigured, configStatus, signInWithGoogle, isSigningIn, authError, clearAuthError } = useAuth();
   const [showSetupSteps, setShowSetupSteps] = useState(!isConfigured);
 
   return (
@@ -127,7 +127,7 @@ export const SignInScreen: React.FC = () => {
           <div className="space-y-3">
             <button
               onClick={signInWithGoogle}
-              disabled={loading}
+              disabled={isSigningIn}
               className="w-full min-h-[52px] px-6 py-3.5 rounded-2xl font-semibold text-sm flex items-center justify-center gap-3 transition-all bg-[#173B35] hover:bg-[#112521] text-white border border-[#112521] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F5B85C] shadow-sm cursor-pointer"
             >
               {/* Google Brand G SVG */}
@@ -149,7 +149,7 @@ export const SignInScreen: React.FC = () => {
                   d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
                 />
               </svg>
-              <span>{loading ? 'Tekshirilmoqda...' : 'Google orqali kirish'}</span>
+              <span>{isSigningIn ? 'Tekshirilmoqda...' : 'Google orqali kirish'}</span>
             </button>
 
             <div className="flex items-center justify-center gap-1.5 text-[11px] text-[#173B35]/70">

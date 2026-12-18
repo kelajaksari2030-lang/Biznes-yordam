@@ -18,6 +18,7 @@ import {
 } from 'firebase/auth';
 
 export const POST_LOGIN_RETURN_KEY = 'besto_post_login_return_hash';
+export const PENDING_REDIRECT_KEY = 'besto_google_redirect_pending';
 const IN_APP_BROWSER_PATTERN = /Instagram|FBAN|FBAV|FB_IAB|Messenger|TikTok|Line\/|WhatsApp|Telegram|Snapchat|MicroMessenger/i;
 const MOBILE_PATTERN = /Android|iPhone|iPad|iPod|Mobile|SamsungBrowser|Opera Mini|UCBrowser/i;
 
@@ -87,6 +88,32 @@ export function rememberLoginReturnTarget(
   }
 }
 
+/** Marks that a redirect sign-in was started, so a silent null result can be reported. */
+export function rememberRedirectAttempt(
+  storage: Pick<Storage, 'setItem'> | null = typeof sessionStorage !== 'undefined' ? sessionStorage : null
+): void {
+  if (!storage) return;
+  try {
+    storage.setItem(PENDING_REDIRECT_KEY, '1');
+  } catch {
+    // Storage can be blocked; nothing to remember.
+  }
+}
+
+/** Returns true once if a redirect sign-in was started before leaving the page. */
+export function consumeRedirectAttempt(
+  storage: Pick<Storage, 'getItem' | 'removeItem'> | null = typeof sessionStorage !== 'undefined' ? sessionStorage : null
+): boolean {
+  if (!storage) return false;
+  try {
+    const pending = storage.getItem(PENDING_REDIRECT_KEY) === '1';
+    storage.removeItem(PENDING_REDIRECT_KEY);
+    return pending;
+  } catch {
+    return false;
+  }
+}
+
 export function restoreLoginReturnTarget(
   storage: Pick<Storage, 'getItem' | 'removeItem'> | null = typeof sessionStorage !== 'undefined' ? sessionStorage : null,
   locationLike: { hash: string } | null = typeof window !== 'undefined' ? window.location : null
@@ -129,6 +156,7 @@ export function createGoogleSignInCoordinator(deps: GoogleSignInDeps) {
     }
 
     if (deps.rememberReturnPath) deps.rememberReturnPath();
+    rememberRedirectAttempt();
     await redirectFn(deps.auth, deps.provider, deps.resolver);
     return 'redirect';
   };
@@ -152,8 +180,14 @@ export async function completeGoogleRedirectSignIn(
   deps: GoogleRedirectDeps
 ): Promise<UserCredential | null> {
   const getRedirectFn = deps.getRedirect || getRedirectResult;
+  const pending = consumeRedirectAttempt();
   const credential = await getRedirectFn(deps.auth, deps.resolver ?? browserPopupRedirectResolver);
   if (credential && deps.restoreReturnPath) deps.restoreReturnPath();
+  if (!credential && pending) {
+    const err: any = new Error('Google redirect sign-in returned without a result');
+    err.code = 'auth/redirect-no-result';
+    throw err;
+  }
   return credential;
 }
 
@@ -206,6 +240,9 @@ export function mapGoogleAuthError(error: any): string {
   if (code === 'auth/invalid-continue-uri' || msg.includes('invalid-continue-uri')) {
     return "Firebase Authentication: continue-uri (qaytish manzili) yaroqsiz yoki Firebase Console -> Authentication -> Settings -> Authorized domains ro'yxatiga kiritilmagan. Iltimos, domenni Authorized domains ro'yxatiga qo'shing.";
   }
+  if (code === 'auth/redirect-no-result') {
+    return "Google orqali kirish yakunlanmadi. Brauzer cookie va xotirani bloklagan bo'lishi mumkin. Sahifani Chrome yoki Safari brauzerida ochib qayta urinib ko'ring.";
+  }
   if (code === 'auth/account-exists-with-different-credential') {
     return "Bu email boshqa kirish usuli bilan ro'yxatdan o'tgan. Iltimos, avvalgi usul bilan kiring.";
   }
@@ -214,7 +251,7 @@ export function mapGoogleAuthError(error: any): string {
   }
   const fallback = msg || 'Google orqali kirishda xatolik yuz berdi. Iltimos, qaytadan urinib ko\'ring.';
   if (isInAppBrowser()) {
-    return `${fallback} Agar Instagram ichki brauzerida ochgan bo'lsangiz, sahifani Chrome yoki Safari brauzerida ochib qayta urinib ko'ring.`;
+    return `${fallback} Agar Telegram yoki Instagram ichki brauzerida ochgan bo'lsangiz, sahifani Chrome yoki Safari brauzerida ochib qayta urinib ko'ring.`;
   }
   return fallback;
 }

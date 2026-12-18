@@ -357,11 +357,19 @@ const Hero3DCanvas: React.FC = () => {
 };
 
 export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({ onSignInClick }) => {
-  const { signInWithGoogle, loading, authError, clearAuthError } = useAuth();
+  const { signInWithGoogle, isSigningIn, authError, clearAuthError } = useAuth();
 
   // Modal state for direct Google Sign-In
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [selectedPlanForAuth, setSelectedPlanForAuth] = useState<string | null>(null);
+
+  // Reopen the sign-in modal whenever an auth error exists (popup failure,
+  // redirect return error, blocked domain). Errors are shown inside the modal.
+  useEffect(() => {
+    if (authError) {
+      setIsAuthModalOpen(true);
+    }
+  }, [authError]);
 
   // Mobile menu drawer state
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
@@ -1692,7 +1700,7 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({ onSignInCl
             <button
               type="button"
               onClick={handleGoogleSignIn}
-              disabled={loading}
+              disabled={isSigningIn}
               className="w-full min-h-[48px] px-5 py-3 rounded-xl bg-[#173B35] hover:bg-[#112521] text-white text-xs sm:text-sm font-bold shadow-xs transition-all flex items-center justify-center gap-3 disabled:opacity-50 btn-tactile cursor-pointer"
             >
               <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24">
@@ -1713,7 +1721,7 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({ onSignInCl
                   d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
                 />
               </svg>
-              <span>{loading ? 'Kirilmoqda...' : 'Google hisobi bilan kirish'}</span>
+              <span>{isSigningIn ? 'Kirilmoqda...' : 'Google hisobi bilan kirish'}</span>
             </button>
 
             <div className="flex items-center justify-center gap-1.5 text-[11px] text-[#52796F]">
