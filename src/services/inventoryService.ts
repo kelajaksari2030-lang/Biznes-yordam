@@ -65,6 +65,43 @@ export function validateRecipe(
   const errors: string[] = [];
   const seenIngredients = new Set<string>();
 
+  // Build the full dependency graph. The current product uses its NEW recipe,
+  // so multi-step cycles (A -> B -> C -> A) are detected too.
+  const recipeGraph = new Map<string, string[]>();
+  for (const product of allProducts) {
+    if (!product || !product.id) continue;
+    recipeGraph.set(
+      product.id,
+      (Array.isArray(product.recipe) ? product.recipe : [])
+        .map((r) => String(r?.ingredientProductId || '').trim())
+        .filter(Boolean)
+    );
+  }
+  if (currentProductId) {
+    recipeGraph.set(
+      currentProductId,
+      recipe.map((r) => String(r?.ingredientProductId || '').trim()).filter(Boolean)
+    );
+  }
+
+  const createsCycle = (startId: string): boolean => {
+    const visiting = new Set<string>();
+    const visited = new Set<string>();
+    const visit = (id: string): boolean => {
+      if (currentProductId && id === currentProductId) return true;
+      if (visiting.has(id)) return true;
+      if (visited.has(id)) return false;
+      visiting.add(id);
+      for (const nextId of recipeGraph.get(id) || []) {
+        if (visit(nextId)) return true;
+      }
+      visiting.delete(id);
+      visited.add(id);
+      return false;
+    };
+    return visit(startId);
+  };
+
   for (const item of recipe) {
     if (!item.ingredientProductId || !item.ingredientProductId.trim()) {
       errors.push("Xomashyo/ingredient tanlanishi shart");
@@ -95,16 +132,10 @@ export function validateRecipe(
       const targetProd = allProducts.find((p) => p.id === ingId);
       if (!targetProd) {
         errors.push(`Tanlangan ingredient omborda topilmadi (ID: ${ingId})`);
-      } else if (targetProd.recipe && currentProductId) {
-        // Direct cycle check: if targetProd itself has currentProductId in its recipe
-        const hasReverseRef = targetProd.recipe.some(
-          (r) => r.ingredientProductId === currentProductId
+      } else if (ingId !== currentProductId && createsCycle(ingId)) {
+        errors.push(
+          `Siklik bog'liqlik aniqlandi: "${targetProd.name}" orqali retsept zanjiri mahsulotning o'ziga qaytib keladi`
         );
-        if (hasReverseRef) {
-          errors.push(
-            `Siklik bog'liqlik aniqlandi: "${targetProd.name}" allaqachon ushbu mahsulotni ingredient sifatida ishlatadi`
-          );
-        }
       }
     }
   }

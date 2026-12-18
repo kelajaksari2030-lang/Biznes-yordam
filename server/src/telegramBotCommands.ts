@@ -182,7 +182,34 @@ export async function handleTelegramMessage(params: {
 }
 
 let updateOffset = 0;
+let offsetHydrated = false;
 let webhookWarned = false;
+
+const BOT_STATE_COLLECTION = 'telegramBotState';
+const BOT_STATE_DOC = 'main';
+
+async function loadPersistedUpdateOffset(db: any): Promise<number> {
+  if (!db || typeof db.collection !== 'function') return 0;
+  try {
+    const snap = await db.collection(BOT_STATE_COLLECTION).doc(BOT_STATE_DOC).get();
+    const value = snap?.exists ? Number(snap.data()?.updateOffset) : 0;
+    return Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
+  } catch {
+    return 0;
+  }
+}
+
+async function persistUpdateOffset(db: any, value: number): Promise<void> {
+  if (!db || typeof db.collection !== 'function') return;
+  try {
+    await db.collection(BOT_STATE_COLLECTION).doc(BOT_STATE_DOC).set(
+      { updateOffset: value },
+      { merge: true }
+    );
+  } catch (err: any) {
+    console.warn('[TelegramBot] Cannot save update offset:', err?.message || err);
+  }
+}
 
 /** Telegram getUpdates'dan kelgan yangilanishlarni qayta ishlash (testlarda ham ochiq). */
 export async function pollTelegramUpdates(opts?: {
@@ -197,7 +224,12 @@ export async function pollTelegramUpdates(opts?: {
 
   const db = opts?.db || adminDb;
   const fetchImpl = opts?.fetchImpl || fetch;
-  let offset = typeof opts?.offset === 'number' ? opts.offset : updateOffset;
+  const explicitOffset = typeof opts?.offset === 'number';
+  if (!explicitOffset && !offsetHydrated) {
+    updateOffset = Math.max(updateOffset, await loadPersistedUpdateOffset(db));
+    offsetHydrated = true;
+  }
+  let offset = explicitOffset ? opts!.offset! : updateOffset;
 
   const res = await fetchImpl(
     `https://api.telegram.org/bot${token}/getUpdates?offset=${offset}&timeout=0&limit=100`,
@@ -238,7 +270,10 @@ export async function pollTelegramUpdates(opts?: {
       console.error('[TelegramBot] update error:', err?.message || err);
     }
   }
-  if (typeof opts?.offset !== 'number') updateOffset = offset;
+  if (!explicitOffset && offset !== updateOffset) {
+    updateOffset = offset;
+    await persistUpdateOffset(db, offset);
+  }
   return { processed, offset };
 }
 

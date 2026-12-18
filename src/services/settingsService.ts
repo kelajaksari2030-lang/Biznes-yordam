@@ -7,8 +7,8 @@
 import { doc, getDoc, setDoc } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType, sanitizeFirestorePayload } from './firebase';
 import { AppSettings } from '../types/modules';
-import { DEFAULT_TELEGRAM_CONFIG } from './telegramService';
-import { sanitizeAppSettings } from './telegramConfigUtils';
+import { DEFAULT_TELEGRAM_CONFIG, getTelegramConfig } from './telegramService';
+import { sanitizeAppSettings, sanitizeTelegramConfig } from './telegramConfigUtils';
 import { DEFAULT_LOYALTY_CONFIG } from './loyaltyService';
 import { DEFAULT_PRINTER_CONFIG } from './barcodePrinterService';
 
@@ -74,12 +74,29 @@ export async function saveAppSettings(
   const docRef = doc(db, 'users', userId, 'settings', 'appConfig');
   const existing = await getAppSettings(userId);
 
-  const updated: AppSettings = sanitizeAppSettings({
+  let updated: AppSettings = sanitizeAppSettings({
     ...existing,
     ...settings,
     userId,
     updatedAt: new Date().toISOString(),
   });
+
+  if (settings.telegramConfig) {
+    // Keep the server-owned botTokenConfigured flag in sync with the dedicated
+    // telegramConfig/main document so a stale appConfig copy cannot reset it.
+    try {
+      const authoritative = await getTelegramConfig(userId);
+      updated = {
+        ...updated,
+        telegramConfig: sanitizeTelegramConfig({
+          ...updated.telegramConfig,
+          botTokenConfigured: authoritative.botTokenConfigured,
+        }),
+      };
+    } catch {
+      // Keep the sanitized settings if metadata cannot be read.
+    }
+  }
 
   try {
     await setDoc(docRef, sanitizeFirestorePayload(updated));

@@ -105,6 +105,8 @@ export async function saveTelegramConfig(
   const updated: TelegramConfig = sanitizeTelegramConfig({
     ...existing,
     ...config,
+    // botTokenConfigured is server-owned metadata; the browser must not flip it.
+    botTokenConfigured: existing.botTokenConfigured,
     updatedAt: new Date().toISOString(),
   });
 
